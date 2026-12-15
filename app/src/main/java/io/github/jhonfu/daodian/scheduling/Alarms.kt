@@ -37,6 +37,11 @@ class Alarms(private val context: Context) {
 
     fun exact() = Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()
 
+    // An in-process timer may win the race with the exact alarm that permits the
+    // background foreground-service launch. Leave that PendingIntent intact briefly.
+    fun rearmAt(s: State, t: Moment): Long? = (s.active?.start ?: s.test?.start)
+        ?.takeIf { t.wall in it until it + 5_000L }?.plus(5_000L)
+
     private fun intent(kind: Kind, tick: Tick? = null): PendingIntent {
         val intent = Intent(context, TickReceiver::class.java).setAction(kind.name)
         if (kind == Kind.TEST_START || kind == Kind.START) intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
@@ -64,6 +69,8 @@ class Alarms(private val context: Context) {
         if (!force && previous == ticks && result.exact == precise && !result.failed) return result
         var failed = false
         for (kind in Kind.entries) {
+            if (precise && rearmAt(s, t) != null &&
+                ((kind == Kind.START && s.active != null) || (kind == Kind.TEST_START && s.test != null))) continue
             val tick = ticks.find { it.kind == kind }
             try {
                 val pi = intent(kind, tick)
@@ -85,7 +92,7 @@ class Alarms(private val context: Context) {
                 else manager.set(AlarmManager.RTC, tick.time, pi)
             } catch (_: RuntimeException) { failed = true }
         }
-        previous = ticks
+        previous = if (rearmAt(s, t) == null) ticks else null
         result = Schedule(precise, ticks.minOfOrNull { it.time }, failed)
         return result
     }
@@ -107,7 +114,8 @@ class TickReceiver : BroadcastReceiver() {
             Change.Remind(intent.getStringExtra("id").orEmpty(), intent.getLongExtra("due", -1))
         } else Change.Refresh
         val pending = goAsync()
-        context.engine.submit(change, force = true) { pending.finish() }
+        val start = intent.action == Kind.START.name || intent.action == Kind.TEST_START.name
+        context.engine.submit(change, force = true, retryMonitor = start) { pending.finish() }
     }
 }
 
@@ -120,6 +128,7 @@ class RecoveryReceiver : BroadcastReceiver() {
             else -> return
         }
         val pending = goAsync()
-        context.engine.submit(force = true) { pending.finish() }
+        val restart = intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+        context.engine.submit(force = true, retryMonitor = restart) { pending.finish() }
     }
 }

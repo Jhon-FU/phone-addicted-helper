@@ -17,7 +17,10 @@ import io.github.jhonfu.daodian.media.ListenerService
 import io.github.jhonfu.daodian.media.Sessions
 import io.github.jhonfu.daodian.scheduling.Alarms
 import io.github.jhonfu.daodian.scheduling.Schedule
-import io.github.jhonfu.daodian.scheduling.TrialCountdown
+import io.github.jhonfu.daodian.scheduling.Monitor
+import io.github.jhonfu.daodian.scheduling.MonitorStatus
+import io.github.jhonfu.daodian.scheduling.RestrictionService
+import io.github.jhonfu.daodian.scheduling.Session
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -37,14 +40,18 @@ data class Health(
     val reminders: Boolean = false,
     val restricted: Boolean? = null,
     val schedule: Schedule = Schedule(false),
-    val countdownFailed: Boolean = false,
-    val countdownVisible: Boolean = false,
+    val monitor: MonitorStatus = MonitorStatus.IDLE,
+    val statusVisible: Boolean = false,
+    val removedAt: Long? = null,
+    val lastExit: ExitInfo? = null,
+    val afterStop: Boolean = false,
     val focusResult: String = "尚未核对",
     val playback: Map<String, Outcome> = emptyMap(),
     val fault: String? = null,
 ) {
     val ready get() = window && media && schedule.exact && !schedule.failed && restricted != true &&
-        fault == null && playback.values.none { it == Outcome.DENIED || it == Outcome.UNRESPONSIVE || it == Outcome.UNKNOWN }
+        monitor != MonitorStatus.UNAVAILABLE && fault == null &&
+        playback.values.none { it == Outcome.DENIED || it == Outcome.UNRESPONSIVE || it == Outcome.UNKNOWN }
 }
 
 class Engine(private val context: Context) {
@@ -57,6 +64,9 @@ class Engine(private val context: Context) {
     val state = internal.asStateFlow()
     private val status = MutableStateFlow(Health())
     val health = status.asStateFlow()
+    internal val monitor = Monitor({ RestrictionService.start(context) }) { phase ->
+        status.update { it.copy(monitor = phase) }
+    }
     private var service: WindowService? = null
     private var listener: ListenerService? = null
     private var guard = FocusGuard()
@@ -72,8 +82,25 @@ class Engine(private val context: Context) {
 
     fun now() = Moment(System.currentTimeMillis(), ZoneId.systemDefault(), SystemClock.elapsedRealtime(), boot)
 
-    fun countdownFailed(start: Long) {
-        if (internal.value?.test?.start == start) status.update { it.copy(countdownFailed = true) }
+    init {
+        scope.launch(Dispatchers.IO) {
+            val exit = lastProcessExit(context)
+            val stopped = startedAfterStop(context)
+            status.update { it.copy(lastExit = exit, afterStop = stopped) }
+        }
+    }
+
+    fun taskRemoved() {
+        status.update { it.copy(removedAt = System.currentTimeMillis()) }
+        submit(force = true)
+    }
+
+    internal fun verifyInteractive(id: String) {
+        val rule = active ?: return
+        if (live(id) && context.getSystemService(PowerManager::class.java)?.isInteractive == true) {
+            scanMedia(rule)
+            checkFocus(rule)
+        }
     }
 
     fun attach(value: WindowService) { service = value; submit(force = true) }
@@ -109,10 +136,11 @@ class Engine(private val context: Context) {
         }
     }
 
-    fun submit(change: Change = Change.Refresh, force: Boolean = false, done: (String?) -> Unit = {}) {
+    fun submit(change: Change = Change.Refresh, force: Boolean = false, retryMonitor: Boolean = false,
+               done: (String?) -> Unit = {}) {
         scope.launch {
             val error = try {
-                mutex.withLock { transact(change, force) }
+                mutex.withLock { transact(change, force, retryMonitor) }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 val message = "无法核对计划或系统服务，请重新检查"
@@ -123,7 +151,7 @@ class Engine(private val context: Context) {
         }
     }
 
-    private suspend fun transact(change: Change, force: Boolean): String? {
+    private suspend fun transact(change: Change, force: Boolean, retryMonitor: Boolean): String? {
         val unsafe = when (change) {
             is Change.Trial -> !apps.safe(change.target)
             is Change.Save -> change.draft.enabled && change.draft.packages.any { !apps.safe(it) }
@@ -144,7 +172,7 @@ class Engine(private val context: Context) {
         if (force || old?.plan != saved.plan || old?.active != saved.active || old?.test != saved.test ||
             rule != active || change is Change.Remind || change == Change.Refresh) {
             val upcoming = CalendarRules.upcoming(saved, time)
-            val boundary = listOfNotNull(upcoming?.start, saved.test?.start, rule?.end)
+            val boundary = listOfNotNull(upcoming?.start, saved.test?.start, rule?.end, alarms.rearmAt(saved, time))
                 .filter { it > time.wall }.minOrNull()
             nextBoundary = boundary ?: Long.MAX_VALUE
             deadline?.cancel()
@@ -153,11 +181,8 @@ class Engine(private val context: Context) {
                 scope.launch { delay((at - System.currentTimeMillis()).coerceAtLeast(1)); submit(force = true) }
             }
             reconcile(rule, force)
+            monitor.sync(Session.from(saved, time, service != null, listener != null), retryMonitor)
             val schedule = runCatching { alarms.sync(saved, time, force) }.getOrDefault(Schedule(false, failed = true))
-            if (change is Change.Trial && result.error == null && saved.test != null) {
-                val started = TrialCountdown.start(context, saved.test.start)
-                status.update { it.copy(countdownFailed = !started) }
-            }
             refreshHealth(schedule, time)
         }
         if (result.notify) when (change) {
@@ -196,7 +221,7 @@ class Engine(private val context: Context) {
         val gap = plan != null && plan.enabled && CalendarRules.on(plan, time.day, time.zone) == null
         status.update { it.copy(checked = time.wall, windowGranted = hasAccess, window = service != null,
             mediaGranted = hasMedia, media = listener != null, schedule = schedule, restricted = restricted,
-            reminders = alarms.canNotify(), countdownVisible = alarms.canNotify(TrialCountdown.CHANNEL),
+            reminders = alarms.canNotify(), statusVisible = alarms.canNotify(RestrictionService.CHANNEL),
             fault = if (gap) "今日夏令时调整后时段无效，已跳过" else null) }
     }
 
@@ -228,14 +253,10 @@ class Engine(private val context: Context) {
             }
             trialChecks = scope.launch {
                 // The 120 s trial also probes for dropped window and session callbacks.
-                // Never wake the device or keep polling throughout the daily schedule.
                 repeat(30) {
                     delay(4_000)
                     if (!live(rule.id)) return@launch
-                    if (context.getSystemService(PowerManager::class.java)?.isInteractive == true) {
-                        scanMedia(rule)
-                        checkFocus(rule)
-                    }
+                    verifyInteractive(rule.id)
                 }
             }
         }

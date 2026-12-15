@@ -17,6 +17,7 @@ def check(path: Path) -> None:
         "android.permission.SCHEDULE_EXACT_ALARM",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
         "io.github.jhonfu.daodian.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
     }
     actual = set(re.findall(r"^uses-permission[^:]*: name='([^']+)'", info, re.MULTILINE))

@@ -22,6 +22,7 @@ import io.github.jhonfu.daodian.data.suggestions
 import io.github.jhonfu.daodian.domain.*
 import io.github.jhonfu.daodian.domain.State
 import io.github.jhonfu.daodian.enforcement.Health
+import io.github.jhonfu.daodian.scheduling.MonitorStatus
 
 @Composable
 private fun Preview(draft: Plan, active: Occurrence?, now: Moment) {
@@ -146,7 +147,7 @@ internal fun Trial(s: State, apps: List<AppItem>, now: Moment, health: Health, b
         if (!health.media) "媒体服务未连接，无法控制播放" else null,
         if (health.schedule.failed || !health.schedule.exact) "定时可能延迟" else null,
         if (health.restricted == true) "系统已限制后台运行" else null,
-        if (trial != null && health.countdownFailed) "未能启动倒计时服务，仍将通过系统闹钟触发" else null,
+        if (trial != null && health.monitor == MonitorStatus.UNAVAILABLE) "限制服务未运行，系统定时仍保留。请查看运行检查。" else null,
     )
     val conflict = s.active != null || (CalendarRules.upcoming(s, now)?.start ?: Long.MAX_VALUE) < now.wall + 180_000
     Page("白天测试", back, scroll = false) {
@@ -159,7 +160,8 @@ internal fun Trial(s: State, apps: List<AppItem>, now: Moment, health: Health, b
                     Setting("结束", stamp(trial.end, "M月d日 HH:mm:ss"))
                 }
                 if (warnings.isNotEmpty()) Hint(warnings.joinToString("\n"), color = colors.error)
-                if (!health.countdownVisible) Hint("倒计时通知已关闭，测试仍会执行。可在「运行检查」开启通知。")
+                if (!health.statusVisible) Hint("状态通知已关闭。可在「运行检查」开启通知。")
+                if (health.monitor == MonitorStatus.RUNNING) Hint("后台服务运行中，可离开到点界面。")
                 Hint("留在所选应用里播放视频，等到开始时间。退出后再打开几次，每次都应返回桌面。可另测后台播放和媒体卡片续播。")
                 s.testResults(trial.target).forEach { Hint("${stamp(it.time, "HH:mm:ss")}  ${it.kind} · ${it.result}") }
                 Primary("结束测试") { change(Change.CancelTrial) }
@@ -167,7 +169,7 @@ internal fun Trial(s: State, apps: List<AppItem>, now: Moment, health: Health, b
         } else if (conflict) {
             Hint("正式计划正在执行或即将开始，暂时无法测试。", color = colors.secondary)
         } else {
-            Hint("1 分钟后开始，持续 2 分钟。仅本次使用短时倒计时服务。可随时结束，在「运行检查」查看结果。")
+            Hint("1 分钟后开始，持续 2 分钟。后台服务覆盖倒计时和整个测试。可随时结束，在「运行检查」查看结果。")
             OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索测试应用") },
                 modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp))
             val list = apps.filter { !it.protected && (it.name.contains(query, true) || it.pkg.contains(query, true)) }

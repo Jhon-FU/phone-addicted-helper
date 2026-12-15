@@ -13,6 +13,7 @@ class SmokeTest {
     @Test fun inspectWithoutGrantingOrSaving() {
         ui.waitUntil(10_000) { ui.onAllNodesWithText("运行检查").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("运行检查").performScrollTo().performClick()
+        ui.onNodeWithText("限制期间的后台服务").assertExists()
         ui.onNodeWithText("前台退出 · 无障碍").assertExists()
         ui.onNodeWithText("后台停播 · 通知使用权").assertExists()
         ui.onNodeWithContentDescription("返回").performClick()

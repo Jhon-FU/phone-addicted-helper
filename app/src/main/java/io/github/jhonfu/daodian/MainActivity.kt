@@ -34,7 +34,7 @@ class HomeModel(application: Application) : AndroidViewModel(application) {
     private val catalog = Apps(application)
     val apps = MutableStateFlow<List<AppItem>?>(null)
     fun refresh() {
-        engine.submit(force = true)
+        engine.submit(force = true, retryMonitor = true)
         viewModelScope.launch {
             apps.value = withContext(Dispatchers.IO) { runCatching { catalog.list() }.getOrDefault(emptyList()) }
         }

@@ -24,6 +24,7 @@ import io.github.jhonfu.daodian.domain.Change
 import io.github.jhonfu.daodian.domain.Plan
 import io.github.jhonfu.daodian.domain.State
 import io.github.jhonfu.daodian.enforcement.Health
+import io.github.jhonfu.daodian.scheduling.MonitorStatus
 
 private fun Context.open(intent: Intent) {
     runCatching { startActivity(intent) }.onFailure {
@@ -61,6 +62,17 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
     Page("运行检查", back) {
         Hint("最近核对  ${stamp(h.checked, "M月d日 HH:mm:ss")}\n开启计划与授权相互独立。拒绝权限仍可编辑设置。若系统提示受限设置，请先核实安装来源和授权风险。")
         h.fault?.let { Hint(it, color = colors.error) }
+        Capability("限制期间的后台服务", when (h.monitor) {
+            MonitorStatus.IDLE -> "未到限制时段，当前无需运行"
+            MonitorStatus.STARTING -> "正在启动"
+            MonitorStatus.RUNNING -> "运行中 · 可以离开到点界面"
+            MonitorStatus.UNAVAILABLE -> "服务未运行，请重新检查"
+        }, buildList {
+            add("在测试倒计时、测试和正式限制期间运行。划掉任务后仍会尝试执行。系统强行停止后需重新打开到点。")
+            if (h.afterStop) add("系统报告本次启动前应用处于停止状态。请核对下方两项连接和定时。")
+            h.removedAt?.let { add("收到任务移除通知  ${stamp(it, "M月d日 HH:mm:ss")}") }
+            h.lastExit?.let { add("上次进程退出  ${stamp(it.time, "M月d日 HH:mm:ss")}\n${it.reason}") }
+        }.joinToString("\n"), h.monitor != MonitorStatus.UNAVAILABLE)
         Capability("前台退出 · 无障碍", state(h.window, h.windowGranted),
             "允许后系统可提供窗口内容。到点仅核对窗口归属并在必要时返回桌面，不读取文本或输入。\n${h.focusResult}", h.window) {
             ctx.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -78,12 +90,12 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
             "\n未开启时仍会在窗口变化、解锁和服务重连时检查。", accurate,
             if (Build.VERSION.SDK_INT >= 31) ({ ctx.open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, uri)) }) else null)
         val remindersOff = plan.leadMinutes == 0
-        Capability("发送通知 · 提醒和测试", when {
-            !h.countdownVisible -> "白天测试倒计时通知不可见"
+        Capability("发送通知 · 提醒和限制状态", when {
+            !h.statusVisible -> "限制状态通知不可见"
             !h.reminders -> "未允许发送或提前提醒渠道已关闭"
             remindersOff -> "计划已关闭提前提醒"
             else -> "可以发送提醒"
-        }, "通知关闭时仍会执行测试。此权限与后台停播的通知使用权相互独立。", h.countdownVisible && (remindersOff || h.reminders),
+        }, "允许后可在通知栏核对服务状态和结束时间。此权限与后台停播的通知使用权相互独立。", h.statusVisible && (remindersOff || h.reminders),
             {
                 if (!requested && Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                     PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -93,7 +105,7 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
             true -> "系统已限制后台运行"
             false -> "未检测到系统后台限制"
             null -> "需手动确认"
-        }, "自启动与厂商省电设置需手动确认。建议先按默认设置实测。系统强停后需要重新打开到点。", h.restricted == false) {
+        }, "厂商设置需手动确认。小米手机若清理后台后失效，可将到点的省电策略设为「无限制」，允许自启动，并在最近任务中锁定到点，减少一键清理的影响。", h.restricted == false) {
             ctx.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
         }
         Text("应用测试记录", fontWeight = FontWeight.SemiBold)
@@ -130,7 +142,7 @@ internal fun Privacy(s: State, back: () -> Unit, change: (Change) -> Unit) {
             })
         }
         Hint("到点离线运行，无账号和分析服务。计划、所选包名及测试结果仅保存在应用私有目录，不参与系统备份。卸载后清除。")
-        Hint("无障碍可接触窗口内容，仅核对归属并请求返回桌面。通知使用权可接触通知，仅用来控制目标媒体。精确定时负责到点触发，发送通知用于静默提醒和测试倒计时。可在系统设置中撤权或卸载。")
+        Hint("无障碍可接触窗口内容，仅核对归属并请求返回桌面。通知使用权可接触通知，仅用来控制目标媒体。精确定时负责到点触发。测试与正式限制期间使用前台服务，通知显示状态与时间。可在系统设置中撤权或卸载。")
         Panel {
             Setting("详细诊断", "只记录目标、时间、事件与结果，保留最多 7 天或 200 条。") {
                 Switch(checked = s.diagnostics, onCheckedChange = { change(Change.Logging(it)) })
