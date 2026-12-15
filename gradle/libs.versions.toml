@@ -2,9 +2,10 @@
 agp = "9.5.3"
 kotlin = "2.2.10"
 compose = "2025.10.01"
-lifecycle = "2.9.4"
+lifecycle = "2.10.0"
 
 [libraries]
+robolectric = "org.robolectric:robolectric:4.18.1"
 activity = "androidx.activity:activity-compose:1.11.0"
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose" }
 compose-ui = { module = "androidx.compose.ui:ui" }
