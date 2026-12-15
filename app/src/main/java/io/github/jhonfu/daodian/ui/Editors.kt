@@ -21,6 +21,7 @@ import io.github.jhonfu.daodian.data.AppItem
 import io.github.jhonfu.daodian.data.suggestions
 import io.github.jhonfu.daodian.domain.*
 import io.github.jhonfu.daodian.domain.State
+import io.github.jhonfu.daodian.enforcement.Health
 
 @Composable
 private fun Preview(draft: Plan, active: Occurrence?, now: Moment) {
@@ -136,10 +137,17 @@ internal fun ReadOnlyApps(packages: Set<String>, apps: List<AppItem>, back: () -
 }
 
 @Composable
-internal fun Trial(s: State, apps: List<AppItem>, now: Moment, back: () -> Unit, change: (Change) -> Unit) {
+internal fun Trial(s: State, apps: List<AppItem>, now: Moment, health: Health, back: () -> Unit, change: (Change) -> Unit) {
     var target by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     val trial = s.test
+    val warnings = listOfNotNull(
+        if (!health.window) "无障碍未连接，无法退出前台" else null,
+        if (!health.media) "媒体服务未连接，无法控制播放" else null,
+        if (health.schedule.failed || !health.schedule.exact) "定时可能延迟" else null,
+        if (health.restricted == true) "系统已限制后台运行" else null,
+        if (trial != null && health.countdownFailed) "未能启动倒计时服务，仍将通过系统闹钟触发" else null,
+    )
     val conflict = s.active != null || (CalendarRules.upcoming(s, now)?.start ?: Long.MAX_VALUE) < now.wall + 180_000
     Page("白天测试", back, scroll = false) {
         if (trial != null) {
@@ -150,19 +158,22 @@ internal fun Trial(s: State, apps: List<AppItem>, now: Moment, back: () -> Unit,
                     Setting("开始", stamp(trial.start, "M月d日 HH:mm:ss"))
                     Setting("结束", stamp(trial.end, "M月d日 HH:mm:ss"))
                 }
-                Hint("打开所选应用播放视频，退回桌面后保持播放。到点后听声音是否停止，再试一次媒体卡片的播放键。")
-                s.testResults(trial.target).forEach { Hint("${it.kind} · ${it.result}") }
+                if (warnings.isNotEmpty()) Hint(warnings.joinToString("\n"), color = colors.error)
+                if (!health.countdownVisible) Hint("倒计时通知已关闭，测试仍会执行。可在「运行检查」开启通知。")
+                Hint("留在所选应用里播放视频，等到开始时间。退出后再打开几次，每次都应返回桌面。可另测后台播放和媒体卡片续播。")
+                s.testResults(trial.target).forEach { Hint("${stamp(it.time, "HH:mm:ss")}  ${it.kind} · ${it.result}") }
                 Primary("结束测试") { change(Change.CancelTrial) }
             }
         } else if (conflict) {
             Hint("正式计划正在执行或即将开始，暂时无法测试。", color = colors.secondary)
         } else {
-            Hint("选择一个应用，1 分钟后开始，持续 2 分钟。只影响测试目标，可随时结束。正式计划优先。")
+            Hint("1 分钟后开始，持续 2 分钟。仅本次使用短时倒计时服务。可随时结束，在「运行检查」查看结果。")
             OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索测试应用") },
                 modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp))
             val list = apps.filter { !it.protected && (it.name.contains(query, true) || it.pkg.contains(query, true)) }
                 .sortedByDescending { it.pkg in s.plan.packages || it.pkg in suggestions }
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (warnings.isNotEmpty()) item { Hint(warnings.joinToString("。") + "。请查看运行检查。", color = colors.error) }
                 items(list, key = { it.pkg }) { app ->
                     Panel {
                         Setting(app.name, app.pkg, onClick = { target = app.pkg }) {

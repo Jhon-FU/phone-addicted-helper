@@ -91,7 +91,7 @@ fun DaodianApp(vm: HomeModel) = Theme {
                             Screen.TIME, Screen.LEAD -> EditTime(plan, s.active, now, page == Screen.LEAD, ::back, ::save)
                             Screen.APPS -> PickApps(plan, apps, s.active, now, ::back, ::save)
                             Screen.CHECK -> Checks(s, plan, health, items, ::back, vm::refresh) { go(Screen.TEST) }
-                            Screen.TEST -> Trial(s, items, now, ::back) { apply(it) }
+                            Screen.TEST -> Trial(s, items, now, health, ::back) { apply(it) }
                             Screen.PRIVACY -> Privacy(s, ::back) { apply(it) }
                         }
                     }

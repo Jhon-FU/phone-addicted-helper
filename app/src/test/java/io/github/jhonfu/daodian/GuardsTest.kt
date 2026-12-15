@@ -43,14 +43,41 @@ class GuardsTest {
 
     @Test fun focusSwitchRearmsWithoutGracePeriod() {
         val guard = FocusGuard()
-        assertFalse(guard.observe(null, targets, 12))
-        assertTrue(guard.observe("video", targets, 13))
-        assertFalse(guard.observe("video", targets, 14))
-        assertFalse(guard.observe("wechat", targets, 15))
-        assertTrue(guard.observe("video", targets, 16))
-        assertTrue(guard.observe("video", targets, 319))
-        assertFalse(guard.observe("video", targets, 2000))
-        assertFalse(guard.observe("dialer", targets, 2001))
+        val video = Foreground("video", 6)
+        assertFalse(guard.eligible(null, targets, 12))
+        assertTrue(guard.eligible(video, targets, 13))
+        guard.attempted(video, 13)
+        assertFalse(guard.eligible(video, targets, 14))
+        assertFalse(guard.eligible(Foreground("wechat", 9), targets, 15))
+        assertTrue(guard.eligible(video, targets, 16))
+        guard.attempted(video, 16)
+        assertTrue(guard.eligible(video.copy(windowId = 15), targets, 17))
+        assertFalse(guard.eligible(Foreground("dialer", 19), targets, 18))
+    }
+
+    @Test fun missedLauncherDoesNotPermanentlyDisableReentry() {
+        val guard = FocusGuard()
+        val video = Foreground("video", 6)
+        guard.attempted(video, 0)
+        assertFalse(guard.eligible(null, targets, 80))
+        assertFalse(guard.eligible(video, targets, 299))
+        assertTrue(guard.eligible(video, targets, 300))
+        guard.attempted(video, 300)
+        assertFalse(guard.eligible(video, targets, 301))
+        repeat(10) {
+            val now = 1500L + it * 1200
+            assertTrue(guard.eligible(video, targets, now))
+            guard.attempted(video, now)
+            assertFalse(guard.eligible(video, targets, now + 100))
+        }
+    }
+
+    @Test fun losingFocusDuringRevalidationConsumesNoAttempt() {
+        val guard = FocusGuard()
+        val video = Foreground("video", 6)
+        repeat(20) { assertTrue(guard.eligible(video, targets, it.toLong())) }
+        guard.attempted(video, 20)
+        assertFalse(guard.eligible(video, targets, 21))
     }
 
     @Test fun malformedExecutionStateOnlyRecoversADisabledDraft() = runBlocking {

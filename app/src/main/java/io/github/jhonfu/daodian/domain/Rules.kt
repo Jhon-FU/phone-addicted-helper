@@ -37,13 +37,29 @@ object Rules {
         }
         s.test?.let { trial ->
             val next = upcoming(s, t)
-            if (s.active != null || t.wall >= trial.end || trial.start - t.wall > 60_000L ||
-                (next != null && next.start < trial.end)) s = s.copy(test = null)
+            val conflict = s.active != null || (next != null && next.start < trial.end)
+            if (conflict || trial.start - t.wall > 60_000L) {
+                s = s.copy(test = null)
+            } else if (t.wall >= trial.end) {
+                if (trial.observedAt == null && s.testResults(trial.target).isEmpty()) {
+                    s = s.withTiming(trial, t, "错过整个测试时段，请检查精确定时和后台限制")
+                }
+                s = s.copy(test = null)
+            } else if (t.wall >= trial.start && trial.observedAt == null) {
+                val late = t.wall - trial.start
+                val timing = if (late < 2_000) "已按时触发" else "延迟 ${late / 1_000} 秒触发，请检查精确定时和后台限制"
+                s = s.withTiming(trial, t, timing).copy(test = trial.copy(observedAt = t.wall))
+            }
         }
         if (s.records.isNotEmpty() && s.records.any { it.time < t.wall - WEEK || it.time > t.wall }) {
             s = s.copy(records = s.records.filter { it.time in t.wall - WEEK..t.wall }.takeLast(200))
         }
         return s
+    }
+
+    private fun State.withTiming(trial: TestRun, t: Moment, result: String): State {
+        val item = Evidence(t.wall, trial.target, "定时", result)
+        return copy(tests = tests + ("${trial.target}:${item.kind}" to item))
     }
 
     fun decide(input: State, t: Moment, change: Change): Decision {

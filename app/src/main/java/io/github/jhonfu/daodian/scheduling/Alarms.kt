@@ -30,13 +30,16 @@ class Alarms(private val context: Context) {
             NotificationManager.IMPORTANCE_LOW).apply { setSound(null, null); enableVibration(false) })
     }
 
-    fun canNotify() = notifications.areNotificationsEnabled() &&
-        notifications.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
+    fun canNotify(id: String = channel) = runCatching {
+        notifications.areNotificationsEnabled() &&
+            notifications.getNotificationChannel(id)?.importance != NotificationManager.IMPORTANCE_NONE
+    }.getOrDefault(false)
 
     fun exact() = Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()
 
     private fun intent(kind: Kind, tick: Tick? = null): PendingIntent {
         val intent = Intent(context, TickReceiver::class.java).setAction(kind.name)
+        if (kind == Kind.TEST_START || kind == Kind.START) intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         if (tick != null) intent.putExtra("id", tick.id).putExtra("due", tick.time)
         return PendingIntent.getBroadcast(context, kind.ordinal, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -111,7 +114,7 @@ class TickReceiver : BroadcastReceiver() {
 class RecoveryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            Intent.ACTION_USER_PRESENT, Intent.ACTION_USER_UNLOCKED, Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT, Intent.ACTION_USER_UNLOCKED, Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> Unit
             else -> return

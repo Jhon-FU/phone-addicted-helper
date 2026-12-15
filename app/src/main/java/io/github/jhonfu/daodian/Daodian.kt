@@ -14,7 +14,10 @@ class Daodian : Application() {
     val coordinator by lazy { Engine(this) }
     override fun onCreate() {
         super.onCreate()
-        val events = IntentFilter(Intent.ACTION_USER_PRESENT).apply { addAction(Intent.ACTION_USER_UNLOCKED) }
+        val events = IntentFilter(Intent.ACTION_USER_PRESENT).apply {
+            addAction(Intent.ACTION_USER_UNLOCKED)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(RecoveryReceiver(), events, RECEIVER_NOT_EXPORTED)
         else registerReceiver(RecoveryReceiver(), events)
         coordinator.submit(force = true)

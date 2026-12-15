@@ -78,16 +78,17 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
             "\n未开启时仍会在窗口变化、解锁和服务重连时检查。", accurate,
             if (Build.VERSION.SDK_INT >= 31) ({ ctx.open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, uri)) }) else null)
         val remindersOff = plan.leadMinutes == 0
-        Capability("提前提醒 · 发送通知", when {
-            remindersOff -> "计划已关闭提醒"
-            h.reminders -> "可以发送通知"
-            else -> "未允许发送或通知渠道已关闭"
-        }, "只影响提前提醒。与后台停播所需的通知使用权分开授权。", remindersOff || h.reminders,
-            if (remindersOff) null else ({
+        Capability("发送通知 · 提醒和测试", when {
+            !h.countdownVisible -> "白天测试倒计时通知不可见"
+            !h.reminders -> "未允许发送或提前提醒渠道已关闭"
+            remindersOff -> "计划已关闭提前提醒"
+            else -> "可以发送提醒"
+        }, "通知关闭时仍会执行测试。此权限与后台停播的通知使用权相互独立。", h.countdownVisible && (remindersOff || h.reminders),
+            {
                 if (!requested && Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                     PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 else ctx.open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
-            }))
+            })
         Capability("系统后台限制", when (h.restricted) {
             true -> "系统已限制后台运行"
             false -> "未检测到系统后台限制"
@@ -105,7 +106,7 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
                 if (app == null || app.protected) add("未找到或已保护，无法执行")
                 h.playback[pkg]?.let { add("当前媒体 · ${it.text}") }
                 if (records.isEmpty()) add("尚未实测")
-                records.forEach { add("${stamp(it.time)} ${it.kind} · ${it.result}") }
+                records.forEach { add("${stamp(it.time, "HH:mm:ss")} ${it.kind} · ${it.result}") }
             }.joinToString("\n")
             Panel { Setting(app?.name ?: pkg, info) { AppIcon(pkg) } }
         }
@@ -129,7 +130,7 @@ internal fun Privacy(s: State, back: () -> Unit, change: (Change) -> Unit) {
             })
         }
         Hint("到点离线运行，无账号和分析服务。计划、所选包名及测试结果仅保存在应用私有目录，不参与系统备份。卸载后清除。")
-        Hint("无障碍可接触窗口内容，仅核对归属并请求返回桌面。通知使用权可接触通知，仅用来控制目标媒体。精确定时负责到点触发，发送通知用于静默提醒。可在系统设置中撤权或卸载。")
+        Hint("无障碍可接触窗口内容，仅核对归属并请求返回桌面。通知使用权可接触通知，仅用来控制目标媒体。精确定时负责到点触发，发送通知用于静默提醒和测试倒计时。可在系统设置中撤权或卸载。")
         Panel {
             Setting("详细诊断", "只记录目标、时间、事件与结果，保留最多 7 天或 200 条。") {
                 Switch(checked = s.diagnostics, onCheckedChange = { change(Change.Logging(it)) })

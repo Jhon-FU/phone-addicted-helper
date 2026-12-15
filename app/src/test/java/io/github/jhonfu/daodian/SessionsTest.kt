@@ -96,4 +96,32 @@ class SessionsTest {
         assertEquals(PlaybackState.ACTION_PAUSE, action(controller))
         sessions.bind(null)
     }
+
+    @Test fun temporaryIdentityFailureDoesNotConsumePauseOrSendStopFirst() {
+        val controller = player("one")
+        var allow = false
+        val sessions = Sessions(context, { _, _ -> allow }) { _, _, _ -> }
+        sessions.bind(rule)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertNotEquals(PlaybackState.ACTION_PAUSE, action(controller))
+        assertNotEquals(PlaybackState.ACTION_STOP, action(controller))
+        allow = true
+        sessions.refresh(rule)
+        assertEquals(PlaybackState.ACTION_PAUSE, action(controller))
+        assertEquals(1, shadowOf(controller).callbacks.size)
+        sessions.bind(null)
+    }
+
+    @Test fun recheckRestoresMissingListenerAndDetectsDroppedCallback() {
+        val controller = player("one")
+        shadowOf(controller).setPlaybackState(state(PlaybackState.STATE_PAUSED))
+        val sessions = Sessions(context, { _, _ -> true }) { _, _, _ -> }
+        sessions.refresh(rule)
+        assertEquals(1, shadowOf(controller).callbacks.size)
+        shadowOf(controller).setPlaybackState(state(PlaybackState.STATE_PLAYING))
+        sessions.refresh(rule)
+        assertEquals(PlaybackState.ACTION_PAUSE, action(controller))
+        sessions.bind(null)
+        assertTrue(shadowOf(controller).callbacks.isEmpty())
+    }
 }

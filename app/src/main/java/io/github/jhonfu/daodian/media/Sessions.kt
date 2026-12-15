@@ -61,7 +61,13 @@ class Sessions(
         entries.clear()
     }
 
-    fun scan() {
+    // A transient binder failure clears the registration. A later scan alone would
+    // then be a no-op until the user next opened the activity.
+    fun refresh(rule: Restriction) {
+        if (current == rule) scan() else bind(rule)
+    }
+
+    private fun scan() {
         val rule = current ?: return
         val sessions = try {
             manager.getActiveSessions(component).filter { it.packageName in rule.packages }
@@ -155,13 +161,11 @@ class Sessions(
                 }
                 val actions = status?.actions ?: 0L
                 val step = guard.inspect(Sample(state, actions and PlaybackState.ACTION_PAUSE != 0L,
-                    actions and PlaybackState.ACTION_STOP != 0L), SystemClock.elapsedRealtime())
+                    actions and PlaybackState.ACTION_STOP != 0L), SystemClock.elapsedRealtime()) {
+                    local() && allowed(id, pkg)
+                }
                 val command = step.command
                 if (command != null) {
-                    if (!local() || !allowed(id, pkg)) {
-                        publish(Outcome.UNAVAILABLE)
-                        return
-                    }
                     when (command) {
                         Transport.PAUSE -> controller.transportControls.pause()
                         Transport.STOP -> controller.transportControls.stop()

@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -34,6 +35,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".scheduling.TrialCountdown" android:exported="false"
+            android:foregroundServiceType="shortService" />
         <service android:name=".enforcement.WindowService"
             android:label="@string/window_label" android:exported="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

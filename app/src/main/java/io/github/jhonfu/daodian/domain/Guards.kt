@@ -16,7 +16,7 @@ class PlaybackGuard {
     private var pauseAt: Long? = null
     private var stopAt: Long? = null
 
-    fun inspect(sample: Sample, elapsed: Long): Step {
+    fun inspect(sample: Sample, elapsed: Long, canSend: () -> Boolean = { true }): Step {
         when (sample.playback) {
             Playback.IDLE -> {
                 pauseAt = null
@@ -30,10 +30,12 @@ class PlaybackGuard {
         val last = stopAt ?: pauseAt
         if (last != null && elapsed - last < 280) return Step(Outcome.PENDING)
         if (last == null && sample.pause) {
+            if (!canSend()) return Step(Outcome.UNAVAILABLE)
             pauseAt = elapsed
             return Step(Outcome.PENDING, Transport.PAUSE)
         }
         if (stopAt == null && sample.stop) {
+            if (!canSend()) return Step(Outcome.UNAVAILABLE)
             stopAt = elapsed
             return Step(Outcome.PENDING, Transport.STOP)
         }
@@ -43,21 +45,22 @@ class PlaybackGuard {
 
 fun matches(packageName: String, local: Boolean, allowed: Set<String>) = local && packageName in allowed
 
-/** Null means uncertain focus. A confirmed departure permits an immediate real re-entry. */
-class FocusGuard {
-    private var target: String? = null
-    private var lastRequest = 0L
-    private var count = 0
+data class Foreground(val pkg: String, val windowId: Int)
 
-    fun observe(focus: String?, allowed: Set<String>, elapsed: Long): Boolean {
+/** Throttle actual requests, not observations. A lost launcher event must never disarm a rule. */
+class FocusGuard {
+    private var last: Foreground? = null
+    private var nextRequest = 0L
+
+    fun eligible(focus: Foreground?, allowed: Set<String>, elapsed: Long): Boolean {
         if (focus == null) return false
-        if (focus != target) {
-            target = focus
-            count = 0
-        }
-        if (focus !in allowed || count >= 2 || count > 0 && elapsed - lastRequest < 280) return false
-        count++
-        lastRequest = elapsed
-        return true
+        if (focus != last) last = null
+        return focus.pkg in allowed && (last == null || elapsed >= nextRequest)
+    }
+
+    fun attempted(focus: Foreground, elapsed: Long) {
+        val repeated = last == focus && elapsed - nextRequest < 1_500
+        last = focus
+        nextRequest = elapsed + if (repeated) 1_200 else 300
     }
 }

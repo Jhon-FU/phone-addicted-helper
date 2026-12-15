@@ -41,7 +41,7 @@ data class Occurrence(
 }
 
 @Serializable
-data class TestRun(val target: String, val start: Long, val end: Long) {
+data class TestRun(val target: String, val start: Long, val end: Long, val observedAt: Long? = null) {
     val id get() = "test-$start"
 }
 

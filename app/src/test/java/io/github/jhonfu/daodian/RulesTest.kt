@@ -110,7 +110,9 @@ class RulesTest {
         assertNull(running.restriction(t("10:00:59")))
         assertEquals(setOf("other"), running.restriction(t("10:02"))!!.packages)
         assertNull(run(running, "10:03").test)
-        assertEquals(s, run(running, "10:01", Change.CancelTrial))
+        val cancelled = run(running, "10:01", Change.CancelTrial)
+        assertEquals(s, cancelled.copy(tests = emptyMap()))
+        assertNull(cancelled.restriction(t("10:02")))
         val overlap = run(running, "10:01", Change.Save(p.copy(startMinute = 600, endMinute = 720), Choice.NOW))
         assertNull(overlap.test)
         assertNotNull(overlap.active)
@@ -122,10 +124,23 @@ class RulesTest {
         fun event(type: String) = Change.Note(id, Evidence(t("10:01").wall, "other", type, "result"))
         val media = run(scheduled, "10:01", event("媒体"))
         val both = run(media, "10:01", event("前台"))
-        assertEquals(2, both.testResults("other").size)
+        assertEquals(setOf("前台", "媒体", "定时"), both.testResults("other").map { it.kind }.toSet())
         val cleared = run(both, "10:02", Change.Clear)
         assertEquals(both.test, cleared.test)
         assertTrue(run(cleared, "10:03", event("媒体")).tests.isEmpty())
+    }
+
+    @Test fun distinguishLateWakeFromMissedWindowAndNeverExtendTrial() {
+        val waiting = run(s, "10:00", Change.Trial("other"))
+        val late = run(waiting, "10:01:17")
+        val result = late.testResults("other").single()
+        assertTrue(result.result.contains("17 秒"))
+        assertEquals(result, run(late, "10:02").testResults("other").single())
+        assertNull(late.restriction(t("10:03")))
+        val missed = run(waiting, "10:04")
+        assertNull(missed.test)
+        assertTrue(missed.testResults("other").single().result.contains("错过"))
+        assertTrue(run(waiting, "10:00:30", Change.CancelTrial).tests.isEmpty())
     }
 
     @Test fun eventOrderDoesNotChangeTheFrozenPlan() {

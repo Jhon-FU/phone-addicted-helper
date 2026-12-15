@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
@@ -16,6 +17,7 @@ import io.github.jhonfu.daodian.media.ListenerService
 import io.github.jhonfu.daodian.media.Sessions
 import io.github.jhonfu.daodian.scheduling.Alarms
 import io.github.jhonfu.daodian.scheduling.Schedule
+import io.github.jhonfu.daodian.scheduling.TrialCountdown
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -35,6 +37,8 @@ data class Health(
     val reminders: Boolean = false,
     val restricted: Boolean? = null,
     val schedule: Schedule = Schedule(false),
+    val countdownFailed: Boolean = false,
+    val countdownVisible: Boolean = false,
     val focusResult: String = "尚未核对",
     val playback: Map<String, Outcome> = emptyMap(),
     val fault: String? = null,
@@ -59,12 +63,18 @@ class Engine(private val context: Context) {
     private var active: Restriction? = null
     private val sessions = Sessions(context, ::allowed, ::playback)
     private var followUp: Job? = null
+    private var windowTail: Job? = null
+    private var trialChecks: Job? = null
     private var deadline: Job? = null
     private var windowJob: Job? = null
     private var nextBoundary = Long.MIN_VALUE
     private var pendingHome: String? = null
 
     fun now() = Moment(System.currentTimeMillis(), ZoneId.systemDefault(), SystemClock.elapsedRealtime(), boot)
+
+    fun countdownFailed(start: Long) {
+        if (internal.value?.test?.start == start) status.update { it.copy(countdownFailed = true) }
+    }
 
     fun attach(value: WindowService) { service = value; submit(force = true) }
     fun detach(value: WindowService) {
@@ -81,7 +91,21 @@ class Engine(private val context: Context) {
         windowJob = scope.launch {
             delay(35)
             val r = active
-            if (r == null || !live(r.id)) submit() else checkFocus(r, retry = true)
+            if (r == null || !live(r.id)) {
+                submit()
+            } else {
+                checkFocus(r)
+                // A launch event can precede the focus change. Even a valid reading of
+                // the launcher needs a trailing check after the animation settles.
+                windowTail?.cancel()
+                windowTail = scope.launch tail@{
+                    for (ms in listOf(180L, 420L, 950L)) {
+                        delay(ms)
+                        if (!live(r.id)) return@tail
+                        checkFocus(r)
+                    }
+                }
+            }
         }
     }
 
@@ -119,22 +143,27 @@ class Engine(private val context: Context) {
         val rule = saved.restriction(time)
         if (force || old?.plan != saved.plan || old?.active != saved.active || old?.test != saved.test ||
             rule != active || change is Change.Remind || change == Change.Refresh) {
-            val schedule = alarms.sync(saved, time, force)
-            refreshHealth(schedule, time)
             val upcoming = CalendarRules.upcoming(saved, time)
-            nextBoundary = listOfNotNull(upcoming?.start, saved.test?.start, rule?.end).minOrNull() ?: Long.MAX_VALUE
+            val boundary = listOfNotNull(upcoming?.start, saved.test?.start, rule?.end)
+                .filter { it > time.wall }.minOrNull()
+            nextBoundary = boundary ?: Long.MAX_VALUE
             deadline?.cancel()
-            // A non-waking in-process fallback for an awake device without exact alarm access.
-            deadline = listOfNotNull(upcoming?.start, saved.test?.start, rule?.end)
-                .filter { it > time.wall }.minOrNull()?.let { at ->
-                    scope.launch { delay((at - System.currentTimeMillis()).coerceAtLeast(1)); submit() }
-                }
+            // Install the independent deadline before any vendor alarm/permission calls.
+            deadline = boundary?.let { at ->
+                scope.launch { delay((at - System.currentTimeMillis()).coerceAtLeast(1)); submit(force = true) }
+            }
             reconcile(rule, force)
+            val schedule = runCatching { alarms.sync(saved, time, force) }.getOrDefault(Schedule(false, failed = true))
+            if (change is Change.Trial && result.error == null && saved.test != null) {
+                val started = TrialCountdown.start(context, saved.test.start)
+                status.update { it.copy(countdownFailed = !started) }
+            }
+            refreshHealth(schedule, time)
         }
         if (result.notify) when (change) {
             is Change.Remind -> {
-                val pkg = service?.foreground()
-                if (pkg != null && pkg in saved.plan.packages && apps.safe(pkg) && pkg == service?.foreground() &&
+                val front = service?.foreground()
+                if (front != null && front.pkg in saved.plan.packages && apps.safe(front.pkg) && front == service?.foreground() &&
                     now().wall < change.due + 30_000L) alarms.showReminder(saved.plan)
             }
             is Change.Greet -> if (rule != null && live(change.id)) {
@@ -167,13 +196,17 @@ class Engine(private val context: Context) {
         val gap = plan != null && plan.enabled && CalendarRules.on(plan, time.day, time.zone) == null
         status.update { it.copy(checked = time.wall, windowGranted = hasAccess, window = service != null,
             mediaGranted = hasMedia, media = listener != null, schedule = schedule, restricted = restricted,
-            reminders = alarms.canNotify(), fault = if (gap) "今日夏令时调整后时段无效，已跳过" else null) }
+            reminders = alarms.canNotify(), countdownVisible = alarms.canNotify(TrialCountdown.CHANNEL),
+            fault = if (gap) "今日夏令时调整后时段无效，已跳过" else null) }
     }
 
     private fun reconcile(rule: Restriction?, force: Boolean) {
         val changed = active != rule
         if (changed) {
             followUp?.cancel()
+            windowTail?.cancel()
+            trialChecks?.cancel()
+            windowJob?.cancel()
             pendingHome = null
             guard = FocusGuard()
             active = rule
@@ -181,11 +214,38 @@ class Engine(private val context: Context) {
         }
         sessions.bind(if (listener != null) rule else null)
         if (rule == null) return
+        if (changed && rule.testing) {
+            val trial = requireNotNull(internal.value?.test)
+            if (trial.observedAt == null || now().wall - trial.observedAt < 2_000) {
+                val end = Instant.ofEpochMilli(rule.end).atZone(now().zone).format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+                val message = when {
+                    service == null && listener == null -> "白天测试已开始，退出和停播服务未连接"
+                    service == null -> "白天测试已开始，无障碍服务未连接"
+                    listener == null -> "白天测试已开始，停播服务未连接"
+                    else -> "白天测试已开始，$end 结束"
+                }
+                runCatching { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
+            }
+            trialChecks = scope.launch {
+                // The 120 s trial also probes for dropped window and session callbacks.
+                // Never wake the device or keep polling throughout the daily schedule.
+                repeat(30) {
+                    delay(4_000)
+                    if (!live(rule.id)) return@launch
+                    if (context.getSystemService(PowerManager::class.java)?.isInteractive == true) {
+                        scanMedia(rule)
+                        checkFocus(rule)
+                    }
+                }
+            }
+        }
         if (listener == null) rule.packages.forEach { playback(rule.id, it, Outcome.DENIED) }
-        if (rule.testing && service == null) focus(rule, rule.packages.single(), "无障碍服务未连接")
+        if (rule.testing && service == null && status.value.focusResult != "无障碍服务未连接") {
+            focus(rule, rule.packages.single(), "无障碍服务未连接")
+        }
         if (changed || force) {
-            if (!changed) sessions.scan()
-            checkFocus(rule, retry = false)
+            if (!changed) scanMedia(rule)
+            checkFocus(rule)
             revisit(rule)
         }
     }
@@ -194,28 +254,33 @@ class Engine(private val context: Context) {
     private fun allowed(id: String, pkg: String) = active?.packages?.contains(pkg) == true &&
         apps.safe(pkg) && live(id)
 
+    private fun scanMedia(rule: Restriction) {
+        if (listener != null && live(rule.id)) sessions.refresh(rule)
+    }
+
     private fun revisit(rule: Restriction) {
         if (followUp?.isActive == true) return
         followUp = scope.launch {
-            for (ms in listOf(300L, 750L)) {
+            for (ms in listOf(320L, 730L, 1_400L, 2_500L)) {
                 delay(ms)
                 if (!live(rule.id)) return@launch
-                sessions.scan()
-                checkFocus(rule, retry = false)
+                scanMedia(rule)
+                checkFocus(rule)
             }
         }
     }
 
-    private fun checkFocus(rule: Restriction, retry: Boolean) {
+    private fun checkFocus(rule: Restriction) {
+        if (!live(rule.id)) return
         val window = service ?: return
-        val pkg = window.foreground()
-        if (pkg == null) {
+        val front = window.foreground()
+        if (front == null) {
             val detail = "锁屏或无法确认窗口归属"
             if (rule.testing && status.value.focusResult == "尚未核对") focus(rule, rule.packages.single(), detail)
             else status.update { it.copy(focusResult = detail) }
-            if (retry) revisit(rule)
             return
         }
+        val pkg = front.pkg
         val previous = pendingHome
         if (previous != null && pkg != previous) {
             pendingHome = null
@@ -227,12 +292,19 @@ class Engine(private val context: Context) {
                 focus(rule, rule.packages.single(), "目标未在前台，未请求退出")
             } else status.update { it.copy(focusResult = "当前为非目标应用") }
         }
-        if (!guard.observe(pkg, rule.packages, SystemClock.elapsedRealtime())) return
-        if (!allowed(rule.id, pkg) || service !== window || window.foreground() != pkg || !live(rule.id)) return
+        if (!guard.eligible(front, rule.packages, SystemClock.elapsedRealtime())) return
+        if (!allowed(rule.id, pkg)) {
+            if (live(rule.id) && status.value.focusResult != "应用受保护或无法核对身份") {
+                focus(rule, pkg, "应用受保护或无法核对身份")
+            }
+            return
+        }
+        if (service !== window || window.foreground() != front || !live(rule.id)) return
+        guard.attempted(front, SystemClock.elapsedRealtime())
         val requested = window.home()
         if (requested) pendingHome = pkg
         focus(rule, pkg, if (requested) "已请求返回桌面，待复核" else "系统拒绝返回桌面")
-        sessions.scan()
+        scanMedia(rule)
         revisit(rule)
     }
 
