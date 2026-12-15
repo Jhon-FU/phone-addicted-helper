@@ -116,6 +116,30 @@ class RulesTest {
         assertNotNull(overlap.active)
     }
 
+    @Test fun trialOutcomesAreIndependentAndStaleCallbacksCannotRewriteResults() {
+        val scheduled = run(s, "10:00", Change.Trial("other"))
+        val id = scheduled.test!!.id
+        fun event(type: String) = Change.Note(id, Evidence(t("10:01").wall, "other", type, "result"))
+        val media = run(scheduled, "10:01", event("媒体"))
+        val both = run(media, "10:01", event("前台"))
+        assertEquals(2, both.testResults("other").size)
+        val cleared = run(both, "10:02", Change.Clear)
+        assertEquals(both.test, cleared.test)
+        assertTrue(run(cleared, "10:03", event("媒体")).tests.isEmpty())
+    }
+
+    @Test fun eventOrderDoesNotChangeTheFrozenPlan() {
+        val update = Change.Save(p.copy(packages = setOf("future")))
+        val changes = listOf(Change.Refresh, update, Change.Save(p.copy(enabled = false)), Change.CancelTrial)
+        for (i in changes.indices) for (j in changes.indices) {
+            val ordered = changes.toMutableList().apply { java.util.Collections.swap(this, i, j) }
+            val state = ordered.fold(s) { acc, command -> run(acc, "01:00", command) }
+            assertEquals(p.packages, state.active!!.packages)
+            assertEquals(t("08:20").wall, state.active!!.end)
+            assertEquals(setOf("future"), state.plan.packages)
+        }
+    }
+
     @Test fun diagnosticsAreBoundedAndNeverUnlock() {
         var state = run(s, "05:00", Change.Logging(true))
         val item = Evidence(t("05:00").wall, "video", "media", "paused")

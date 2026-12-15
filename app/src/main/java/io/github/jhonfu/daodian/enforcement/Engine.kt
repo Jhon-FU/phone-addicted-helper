@@ -182,6 +182,7 @@ class Engine(private val context: Context) {
         sessions.bind(if (listener != null) rule else null)
         if (rule == null) return
         if (listener == null) rule.packages.forEach { playback(rule.id, it, Outcome.DENIED) }
+        if (rule.testing && service == null) focus(rule, rule.packages.single(), "无障碍服务未连接")
         if (changed || force) {
             if (!changed) sessions.scan()
             checkFocus(rule, retry = false)
@@ -209,7 +210,9 @@ class Engine(private val context: Context) {
         val window = service ?: return
         val pkg = window.foreground()
         if (pkg == null) {
-            status.update { it.copy(focusResult = "锁屏或无法确认窗口归属") }
+            val detail = "锁屏或无法确认窗口归属"
+            if (rule.testing && status.value.focusResult == "尚未核对") focus(rule, rule.packages.single(), detail)
+            else status.update { it.copy(focusResult = detail) }
             if (retry) revisit(rule)
             return
         }
@@ -220,7 +223,9 @@ class Engine(private val context: Context) {
             if (!rule.testing && internal.value?.greeted != rule.id) submit(Change.Greet(rule.id))
         }
         if (pkg !in rule.packages && previous == null) {
-            status.update { it.copy(focusResult = "当前为非目标应用") }
+            if (rule.testing && status.value.focusResult == "尚未核对") {
+                focus(rule, rule.packages.single(), "目标未在前台，未请求退出")
+            } else status.update { it.copy(focusResult = "当前为非目标应用") }
         }
         if (!guard.observe(pkg, rule.packages, SystemClock.elapsedRealtime())) return
         if (!allowed(rule.id, pkg) || service !== window || window.foreground() != pkg || !live(rule.id)) return

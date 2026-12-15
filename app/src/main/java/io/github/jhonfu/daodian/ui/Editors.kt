@@ -151,7 +151,7 @@ internal fun Trial(s: State, apps: List<AppItem>, now: Moment, back: () -> Unit,
                     Setting("结束", stamp(trial.end, "M月d日 HH:mm:ss"))
                 }
                 Hint("打开所选应用播放视频，退回桌面后保持播放。到点后听声音是否停止，再试一次媒体卡片的播放键。")
-                s.tests[trial.target]?.let { Hint("${it.kind} · ${it.result}") }
+                s.testResults(trial.target).forEach { Hint("${it.kind} · ${it.result}") }
                 Primary("结束测试") { change(Change.CancelTrial) }
             }
         } else if (conflict) {

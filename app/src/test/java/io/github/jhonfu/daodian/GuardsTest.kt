@@ -53,6 +53,15 @@ class GuardsTest {
         assertFalse(guard.observe("dialer", targets, 2001))
     }
 
+    @Test fun malformedExecutionStateOnlyRecoversADisabledDraft() = runBlocking {
+        val data = """{"plan":{"enabled":true,"packages":["video"]},"active":{"invalid":true}}"""
+        val state = StateCodec.readFrom(data.byteInputStream())
+        assertEquals(setOf("video"), state.plan.packages)
+        assertTrue(state.damaged)
+        assertFalse(state.plan.enabled)
+        assertNull(state.active)
+    }
+
     @Test fun migrationAndRoundTrip() = runBlocking {
         val old = StateCodec.readFrom("""{"schema":0,"plan":{"startMinute":45}}""".byteInputStream())
         assertEquals(1, old.schema)

@@ -92,15 +92,16 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
             ctx.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
         }
         Text("应用测试记录", fontWeight = FontWeight.SemiBold)
-        val targets = (s.active?.packages ?: plan.packages) + s.tests.keys
+        val targets = (s.active?.packages ?: plan.packages) + s.testedPackages
         if (targets.isEmpty()) Hint("尚未选择应用")
         targets.forEach { pkg ->
             val app = items.find { it.pkg == pkg }
-            val record = s.tests[pkg]
+            val records = s.testResults(pkg)
             val info = buildList {
                 if (app == null || app.protected) add("未找到或已保护，无法执行")
                 h.playback[pkg]?.let { add("当前媒体 · ${it.text}") }
-                add(if (record == null) "尚未实测" else "${stamp(record.time)} ${record.kind} · ${record.result}")
+                if (records.isEmpty()) add("尚未实测")
+                records.forEach { add("${stamp(it.time)} ${it.kind} · ${it.result}") }
             }.joinToString("\n")
             Panel { Setting(app?.name ?: pkg, info) { AppIcon(pkg) } }
         }
@@ -130,7 +131,7 @@ internal fun Privacy(s: State, back: () -> Unit, change: (Change) -> Unit) {
                 Switch(checked = s.diagnostics, onCheckedChange = { change(Change.Logging(it)) })
             }
             DividerLine()
-            Setting("清空诊断和测试结果", "${s.records.size} 条诊断 · ${s.tests.size} 个应用", onClick = { clear = true })
+            Setting("清空诊断和测试结果", "${s.records.size} 条诊断 · ${s.testedPackages.size} 个应用", onClick = { clear = true })
         }
         s.records.takeLast(20).asReversed().forEach { item ->
             Hint("${stamp(item.time, "M月d日 HH:mm:ss")} · ${item.kind} · ${item.result}\n${item.target}")

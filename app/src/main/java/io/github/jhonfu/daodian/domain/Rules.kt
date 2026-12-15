@@ -71,7 +71,7 @@ object Rules {
                 }
                 if (change.target.isBlank()) return reject("请先选择测试应用")
                 s.copy(test = TestRun(change.target, t.wall + 60_000, t.wall + 180_000),
-                    tests = s.tests - change.target)
+                    tests = s.tests.filterValues { it.target != change.target })
             }
             Change.CancelTrial -> s.copy(test = null)
             Change.Clear -> s.copy(records = emptyList(), tests = emptyMap())
@@ -80,7 +80,7 @@ object Rules {
                 val r = s.restriction(t) ?: return Decision(s)
                 val item = change.evidence
                 if (r.id != change.id || item.target !in r.packages) return Decision(s)
-                val tests = if (r.testing) s.tests + (item.target to item) else s.tests
+                val tests = if (r.testing) s.tests + ("${item.target}:${item.kind}" to item) else s.tests
                 s.copy(tests = tests, records = if (s.diagnostics) (s.records + item).takeLast(200) else s.records)
             }
             is Change.Greet -> {

@@ -35,6 +35,16 @@ class InterfaceTest {
         }
     }
 
+    @Test @Config(qualifiers = "w320dp-h640dp-xxhdpi")
+    fun narrowScreenAndLargeType() {
+        ui.activity.resources.configuration.fontScale = 1.6f
+        ui.activity.recreate()
+        home()
+        ui.onNodeWithText("白天测试").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("每日计划").performScrollTo().assertIsDisplayed()
+        capture("large")
+    }
+
     @Test fun homeAndEditor() {
         home()
         capture("home")

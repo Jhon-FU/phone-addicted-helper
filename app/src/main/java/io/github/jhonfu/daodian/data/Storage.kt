@@ -5,7 +5,10 @@ import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.dataStore
+import io.github.jhonfu.daodian.domain.Plan
 import io.github.jhonfu.daodian.domain.State
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.serialization.SerializationException
@@ -16,10 +19,15 @@ internal object StateCodec : Serializer<State> {
     override val defaultValue = State()
 
     override suspend fun readFrom(input: InputStream): State {
+        val text = input.readBytes().decodeToString()
         val decoded = try {
-            codec.decodeFromString<State>(input.readBytes().decodeToString())
+            codec.decodeFromString<State>(text)
         } catch (error: SerializationException) {
-            throw CorruptionException("计划文件无法读取", error)
+            val plan = runCatching {
+                val element = codec.parseToJsonElement(text).jsonObject.getValue("plan")
+                codec.decodeFromJsonElement<Plan>(element)
+            }.getOrNull() ?: throw CorruptionException("计划文件无法读取", error)
+            return recover(plan)
         }
         // v0 predates optional test results. The schema defaults fill those fields.
         val state = if (decoded.schema == 0) decoded.copy(schema = 1) else decoded
@@ -29,9 +37,15 @@ internal object StateCodec : Serializer<State> {
             (active != null && (!state.plan.enabled || active.packages.isEmpty() || active.end <= active.start ||
                 active.end - active.start > 48 * 3600_000L)) ||
             (trial != null && (trial.target.isBlank() || trial.end - trial.start != 120_000L))) {
-            throw CorruptionException("无法确认计划有效性")
+            return recover(state.plan)
         }
         return state
+    }
+
+    private fun recover(plan: Plan): State {
+        val draft = plan.copy(enabled = false, effectiveFrom = 0, revision = plan.revision.coerceAtLeast(1))
+        return State(plan = if (draft.error() == null) draft else Plan(packages = draft.packages, revision = 1),
+            damaged = true)
     }
 
     override suspend fun writeTo(t: State, output: OutputStream) {

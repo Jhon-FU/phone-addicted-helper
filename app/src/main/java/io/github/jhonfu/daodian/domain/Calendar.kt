@@ -62,6 +62,9 @@ data class State(
     val records: List<Evidence> = emptyList(),
     val tests: Map<String, Evidence> = emptyMap(),
 ) {
+    fun testResults(pkg: String) = tests.values.filter { it.target == pkg }.sortedBy { it.kind }
+    val testedPackages get() = tests.values.map { it.target }.toSet()
+
     fun restriction(t: Moment): Restriction? {
         active?.let { return if (it.live(t)) Restriction(it.id, it.end, it.packages, false) else null }
         return test?.takeIf { t.wall in it.start until it.end }?.let {
