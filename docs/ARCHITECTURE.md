@@ -36,7 +36,15 @@ flowchart TD
 
 ## 界面退出与服务恢复
 
-用户点击退出按钮后先经过一次引擎结算和服务核对。存在异常时显示检查入口和继续退出选项。默认只在到点是任务根时调用 `finishAndRemoveTask()`，否则只结束自身 Activity。可选的 `keepCard` 默认为 `false`，旧数据可直接读取。打开后仅在自身任务根调用 `moveTaskToBack(false)`，失败时提示按主页键。两种方式都不取消计划或测试，也不代替系统锁定任务。
+用户点击退出按钮后先经过一次引擎结算和服务核对。存在异常时显示检查入口和继续退出选项。`State.cardMode` 优先看 `hideFromRecents`，关闭隐藏后沿用 `keepCard`。两个偏好默认均为 `false`，旧数据可直接读取。三个选项都不取消计划或测试，也不代替系统锁定任务。
+
+| 模式 | 退出按钮的行为 |
+| --- | --- |
+| 默认移除 | 只在到点是任务根时调用 `finishAndRemoveTask()`，否则只结束自身 Activity |
+| 保留卡片 | 仅在自身任务根调用 `moveTaskToBack(false)`，失败时提示按主页键 |
+| 隐藏卡片 | 核对任务标记，再响应用户点击，使用 `ACTION_MAIN` 和 `CATEGORY_HOME` 返回桌面，保留原任务。失败时提示按主页键 |
+
+`MainActivity` 在可见时观察已保存的隐藏偏好，进入前台或界面重建时重新核对。`Recents.kt` 从 `ActivityManager.appTasks` 选择任务编号和根组件均匹配当前主界面的条目，按需调用 `AppTask.setExcludeFromRecents` 并回读标记。任务不可用或系统拒绝时，设置页提示无法验证。这个标记不代表桌面实际渲染结果。`singleTop` 减少从不同入口重复打开主界面造成的叠加。独立的快捷方式任务不随主界面切换可见性。
 
 `ServiceAccess` 精确匹配本应用组件，区分无障碍启用记录、系统服务列表和 `onServiceConnected`。无法读取配置时不推断撤权。界面可见时观察无障碍设置变化，离开即注销。仅真实的服务实例可以请求 HOME。应用不会自行写入系统授权。
 
