@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">到点</string>
+    <string name="window_label">到点 · 前台退出</string>
+    <string name="media_label">到点 · 后台停播</string>
+    <string name="window_description">仅在计划或测试生效时核对活动窗口归属，命中所选应用时返回桌面。提前提醒时也会判断应用归属。系统允许此服务接触窗口内容，到点不读取文本、输入或截图。</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/launch_background</item>
+        <item name="android:colorAccent">#1464E6</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <color name="launch_background">#F5F6FA</color>
+    <color name="icon_blue">#1766EC</color>
+</resources>
