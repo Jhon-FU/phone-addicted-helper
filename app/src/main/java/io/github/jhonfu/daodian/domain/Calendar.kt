@@ -48,6 +48,8 @@ data class TestRun(val target: String, val start: Long, val end: Long, val obser
 @Serializable
 data class Evidence(val time: Long, val target: String, val kind: String, val result: String)
 
+enum class CardMode { REMOVE, KEEP, HIDE }
+
 @Serializable
 data class State(
     val schema: Int = 1,
@@ -62,7 +64,15 @@ data class State(
     val records: List<Evidence> = emptyList(),
     val tests: Map<String, Evidence> = emptyMap(),
     val keepCard: Boolean = false,
+    val hideFromRecents: Boolean = false,
 ) {
+    // Retain the previous exit choice when the user temporarily hides the card.
+    val cardMode get() = when {
+        hideFromRecents -> CardMode.HIDE
+        keepCard -> CardMode.KEEP
+        else -> CardMode.REMOVE
+    }
+
     fun testResults(pkg: String) = tests.values.filter { it.target == pkg }.sortedBy { it.kind }
     val testedPackages get() = tests.values.map { it.target }.toSet()
 

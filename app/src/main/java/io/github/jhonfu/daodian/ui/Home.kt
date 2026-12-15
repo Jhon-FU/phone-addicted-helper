@@ -34,8 +34,14 @@ import kotlinx.coroutines.launch
 
 internal enum class Screen { HOME, TIME, LEAD, APPS, CHECK, TEST, PRIVACY, NEXT, CURRENT, PROTECTION }
 
+internal val CardMode.exitLabel get() = when (this) {
+    CardMode.REMOVE -> "关闭界面"
+    CardMode.KEEP -> "保留卡片退出"
+    CardMode.HIDE -> "返回桌面"
+}
+
 @Composable
-fun DaodianApp(vm: HomeModel, close: (Boolean) -> Unit) = Theme {
+fun DaodianApp(vm: HomeModel, cardUnconfirmed: Boolean, close: (CardMode) -> Unit) = Theme {
     val state by vm.engine.state.collectAsStateWithLifecycle()
     val apps by vm.apps.collectAsStateWithLifecycle()
     val health by vm.engine.health.collectAsStateWithLifecycle()
@@ -55,7 +61,7 @@ fun DaodianApp(vm: HomeModel, close: (Boolean) -> Unit) = Theme {
         vm.engine.submit(force = true, retryMonitor = true) { error ->
             val h = vm.engine.health.value
             if (error != null || !h.ready || h.monitor == MonitorStatus.STARTING) checkBeforeClose = true
-            else close(vm.engine.state.value?.keepCard == true)
+            else vm.engine.state.value?.let { close(it.cardMode) }
         }
     }
     BackHandler(page != Screen.HOME) { back() }
@@ -103,8 +109,8 @@ fun DaodianApp(vm: HomeModel, close: (Boolean) -> Unit) = Theme {
                                 { go(Screen.PROTECTION) }) { go(Screen.TEST) }
                             Screen.TEST -> Trial(s, items, now, health, ::back, ::prepareClose,
                                 { go(Screen.PROTECTION) }) { apply(it) }
-                            Screen.PROTECTION -> Protection(s, items, health, ::back, ::prepareClose,
-                                { go(Screen.CHECK) }, { apply(Change.KeepCard(it)) })
+                            Screen.PROTECTION -> Protection(s, items, health, cardUnconfirmed, ::back, ::prepareClose,
+                                { go(Screen.CHECK) }) { apply(it) }
                             Screen.PRIVACY -> Privacy(s, ::back) { apply(it) }
                         }
                     }
@@ -112,8 +118,8 @@ fun DaodianApp(vm: HomeModel, close: (Boolean) -> Unit) = Theme {
                         title = { Text("限制可能无法完整执行") },
                         text = { Text("有服务或定时尚未就绪。关闭界面会保留计划和测试，建议先查看运行检查。") },
                         confirmButton = { TextButton(onClick = { checkBeforeClose = false; go(Screen.CHECK) }) { Text("运行检查") } },
-                        dismissButton = { TextButton(onClick = { checkBeforeClose = false; close(s.keepCard) }) {
-                            Text(if (s.keepCard) "仍然保留卡片退出" else "仍然关闭界面")
+                        dismissButton = { TextButton(onClick = { checkBeforeClose = false; close(s.cardMode) }) {
+                            Text("仍然${s.cardMode.exitLabel}")
                         } })
                     pending?.let { draft ->
                         val inProgress = CalendarRules.current(draft.copy(effectiveFrom = 0), now)
@@ -163,7 +169,7 @@ private fun Home(s: State, plan: Plan, apps: List<AppItem>, health: Health, now:
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("到点", fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (plan.enabled || locked || s.test != null) TextButton(onClick = close) {
-                Text(if (s.keepCard) "保留卡片退出" else "关闭界面")
+                Text(s.cardMode.exitLabel)
             }
             IconButton(onClick = { go(Screen.PRIVACY) }, modifier = Modifier.semantics { contentDescription = "关于与隐私" }) {
                 GlyphIcon(Glyph.INFO, tint = colors.onBackground)
@@ -226,7 +232,11 @@ private fun Home(s: State, plan: Plan, apps: List<AppItem>, health: Health, now:
             Setting("白天测试", s.test?.let { "${stamp(it.start, "HH:mm:ss")} — ${stamp(it.end, "HH:mm:ss")}" }
                 ?: "用 3 分钟检查退出和停播", Glyph.PLAY, { go(Screen.TEST) })
             DividerLine()
-            Setting("一键清理与备用入口", if (s.keepCard) "保留任务卡片 · 桌面入口与系统限制" else "后台锁定、桌面入口与系统限制",
+            Setting("一键清理与备用入口", when (s.cardMode) {
+                CardMode.HIDE -> "隐藏最近任务卡片 · 桌面入口与系统限制"
+                CardMode.KEEP -> "保留任务卡片 · 桌面入口与系统限制"
+                CardMode.REMOVE -> "卡片显示、后台锁定与桌面入口"
+            },
                 Glyph.MOON, { go(Screen.PROTECTION) })
         }
         if (plan.revision == 0L) {

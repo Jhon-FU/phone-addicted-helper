@@ -136,7 +136,7 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
         }, "此项无法检测厂商的一键清理名单。省电设为「无限制」后，仍需单独检查后台锁定。", h.restricted == false) {
             ctx.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
         }
-        Panel { Setting("一键清理与备用入口", "查看后台锁定、桌面入口和系统限制", Glyph.MOON, protection) }
+        Panel { Setting("一键清理与备用入口", "设置最近任务卡片、后台锁定和桌面入口", Glyph.MOON, protection) }
         Text("应用测试记录", fontWeight = FontWeight.SemiBold)
         val targets = (s.active?.packages ?: plan.packages) + s.testedPackages
         if (targets.isEmpty()) Hint("尚未选择应用")

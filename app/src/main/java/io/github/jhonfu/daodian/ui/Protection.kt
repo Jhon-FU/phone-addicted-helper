@@ -18,6 +18,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.jhonfu.daodian.data.AppItem
+import io.github.jhonfu.daodian.domain.CardMode
+import io.github.jhonfu.daodian.domain.Change
 import io.github.jhonfu.daodian.domain.State
 import io.github.jhonfu.daodian.domain.entryTargets
 import io.github.jhonfu.daodian.enforcement.Health
@@ -28,8 +30,8 @@ import kotlinx.coroutines.launch
 private enum class Section(val title: String) { CLEANUP("后台锁定"), ENTRY("桌面入口"), SYSTEM("系统限制") }
 
 @Composable
-internal fun Protection(s: State, apps: List<AppItem>, health: Health, back: () -> Unit,
-                        close: () -> Unit, check: () -> Unit, keep: (Boolean) -> Unit) {
+internal fun Protection(s: State, apps: List<AppItem>, health: Health, cardUnconfirmed: Boolean, back: () -> Unit,
+                        close: () -> Unit, check: () -> Unit, change: (Change) -> Unit) {
     var section by rememberSaveable { mutableStateOf(Section.CLEANUP) }
     val context = LocalContext.current
     val targets = s.entryTargets
@@ -50,7 +52,7 @@ internal fun Protection(s: State, apps: List<AppItem>, health: Health, back: () 
                 }
             }
             when (section) {
-                Section.CLEANUP -> Cleanup(s, health, close, check, keep)
+                Section.CLEANUP -> Cleanup(s, health, cardUnconfirmed, close, check, change)
                 Section.ENTRY -> Entries(s, apps, status) { refresh++ }
                 Section.SYSTEM -> SystemLimits(s, apps, status) { refresh++ }
             }
@@ -59,13 +61,22 @@ internal fun Protection(s: State, apps: List<AppItem>, health: Health, back: () 
 }
 
 @Composable
-private fun Cleanup(s: State, health: Health, close: () -> Unit, check: () -> Unit, keep: (Boolean) -> Unit) {
+private fun Cleanup(s: State, health: Health, cardUnconfirmed: Boolean, close: () -> Unit, check: () -> Unit,
+                    change: (Change) -> Unit) {
     val ctx = LocalContext.current
     val security = remember(ctx) { ctx.systemFrontDoor("com.miui.securitycenter") }
     Panel {
-        Setting("退出时保留任务卡片", if (s.keepCard) "退出后可在最近任务手动锁定" else "关闭界面会移除卡片") {
-            Switch(checked = s.keepCard, onCheckedChange = keep,
-                modifier = Modifier.semantics { contentDescription = "退出时保留任务卡片" })
+        Setting("隐藏最近任务卡片", if (s.hideFromRecents) "仍可从桌面图标打开到点。关闭此项可恢复原设置。"
+            else "回到桌面后，不在最近任务中显示到点，避免误划。") {
+            Switch(checked = s.hideFromRecents, onCheckedChange = { change(Change.HideFromRecents(it)) },
+                modifier = Modifier.semantics { contentDescription = "隐藏最近任务卡片" })
+        }
+        if (!s.hideFromRecents) {
+            DividerLine()
+            Setting("退出时保留任务卡片", if (s.keepCard) "退出后可在最近任务手动锁定" else "关闭界面会移除卡片") {
+                Switch(checked = s.keepCard, onCheckedChange = { change(Change.KeepCard(it)) },
+                    modifier = Modifier.semantics { contentDescription = "退出时保留任务卡片" })
+            }
         }
         DividerLine()
         Setting("前台退出与后台停播", when {
@@ -76,6 +87,13 @@ private fun Cleanup(s: State, health: Health, close: () -> Unit, check: () -> Un
             else -> "两项已连接，清理后请复测"
         }, Glyph.CHECK, check)
     }
+    if (cardUnconfirmed) {
+        Hint("未能确认系统的卡片设置。请从桌面图标重新打开到点，返回桌面后再检查最近任务。", color = colors.secondary)
+    }
+    if (s.hideFromRecents) {
+        Primary(s.cardMode.exitLabel, click = close)
+        Hint("先返回桌面，再查看最近任务。直接从到点切换时，系统可能仍显示当前画面。隐藏卡片不会关闭状态通知，也不能阻止系统清理服务。")
+    }
     Panel {
         Setting("小米手机怎么设置", "1. 打开手机管家，找右上角设置 → 优化加速（或加速设置）→ 锁定应用，选中「到点」。部分版本可在最近任务长按卡片点锁。")
         DividerLine()
@@ -84,8 +102,9 @@ private fun Cleanup(s: State, health: Health, close: () -> Unit, check: () -> Un
             TextButton(onClick = { ctx.open(security) }, modifier = Modifier.padding(horizontal = 12.dp)) { Text("打开手机管家") }
         }
     }
-    Hint("3. 保留卡片退出，确认锁标后点一键清理。先直接打开受限应用测试，最后再回到点检查。不同系统菜单有差异，到点无法代为上锁。")
-    if (s.keepCard) Primary("保留卡片退出", click = close)
+    Hint(if (s.hideFromRecents) "3. 如果只能长按卡片上锁，先关闭隐藏，锁好再开启。隐藏后请在手机管家核对锁定状态，并单独复测一键清理。"
+        else "3. 保留卡片退出，确认锁标后点一键清理。先直接打开受限应用测试，最后再回到点检查。不同系统菜单有差异，到点无法代为上锁。")
+    if (s.cardMode == CardMode.KEEP) Primary(s.cardMode.exitLabel, click = close)
     Hint("若无障碍开关被关掉，需要本人重新开启。切到「桌面入口」或「系统限制」可尝试不依赖后台的方式。")
 }
 

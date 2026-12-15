@@ -163,10 +163,17 @@ internal fun Trial(s: State, apps: List<AppItem>, now: Moment, health: Health, b
                 if (warnings.isNotEmpty()) Hint(warnings.joinToString("\n"), color = colors.error)
                 if (!health.statusVisible) Hint("状态通知已关闭。可在「运行检查」开启通知。")
                 OutlinedButton(onClick = close, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (s.keepCard) "保留卡片，继续测试" else "关闭界面，继续测试")
+                    Text(when (s.cardMode) {
+                        CardMode.HIDE -> "返回桌面，继续测试"
+                        CardMode.KEEP -> "保留卡片，继续测试"
+                        CardMode.REMOVE -> "关闭界面，继续测试"
+                    })
                 }
-                Hint(if (s.keepCard) "退出后，在最近任务里锁定到点卡片。保留卡片不会自动上锁。"
-                    else "此按钮会移除任务卡片。一键清理仍可能关掉无障碍服务。")
+                Hint(when (s.cardMode) {
+                    CardMode.HIDE -> "已选择隐藏最近任务卡片。回到桌面后可从图标重新打开到点，测试继续计时。"
+                    CardMode.KEEP -> "退出后，在最近任务里锁定到点卡片。保留卡片不会自动上锁。"
+                    CardMode.REMOVE -> "此按钮会移除任务卡片。一键清理仍可能关掉无障碍服务。"
+                })
                 TextButton(onClick = protection) { Text("一键清理与备用入口") }
                 Hint("留在所选应用里播放视频，等到开始时间。退出后再打开几次，每次都应返回桌面。可另测后台播放和媒体卡片续播。")
                 s.testResults(trial.target).forEach { Hint("${stamp(it.time, "HH:mm:ss")}  ${it.kind} · ${it.result}") }

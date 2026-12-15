@@ -94,6 +94,24 @@ class InterfaceTest {
         home()
     }
 
+    @Test fun hidingTheCardIsReversibleAndRestoresThePreviousExitAction() {
+        home()
+        ui.onNodeWithText("一键清理与备用入口").performScrollTo().performClick()
+        val hide = ui.onNodeWithContentDescription("隐藏最近任务卡片")
+        val keep = ui.onNodeWithContentDescription("退出时保留任务卡片")
+        keep.performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("保留卡片退出").fetchSemanticsNodes().isNotEmpty() }
+        hide.assertIsOff().performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("返回桌面").fetchSemanticsNodes().isNotEmpty() }
+        keep.assertDoesNotExist()
+        ui.activityRule.scenario.recreate()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("返回桌面").fetchSemanticsNodes().isNotEmpty() }
+        hide.assertIsOn().performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("保留卡片退出").fetchSemanticsNodes().isNotEmpty() }
+        keep.assertIsOn().performClick()
+        hide.assertIsOff()
+    }
+
     @Test fun enabledButUnboundChangesWhileCheckingAreVisible() {
         home()
         ui.onNodeWithText("运行检查").performScrollTo().performClick()
