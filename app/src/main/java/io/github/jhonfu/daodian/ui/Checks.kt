@@ -24,6 +24,7 @@ import io.github.jhonfu.daodian.domain.Change
 import io.github.jhonfu.daodian.domain.Plan
 import io.github.jhonfu.daodian.domain.State
 import io.github.jhonfu.daodian.enforcement.Health
+import io.github.jhonfu.daodian.enforcement.Grant
 import io.github.jhonfu.daodian.scheduling.MonitorStatus
 
 private fun Context.open(intent: Intent) {
@@ -54,31 +55,58 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
         refresh()
     }
     val uri = Uri.fromParts("package", ctx.packageName, null)
-    fun state(ready: Boolean, granted: Boolean) = when {
-        ready -> "服务已连接"
-        granted -> "已授权，服务未连接"
-        else -> "尚未授权"
-    }
     Page("运行检查", back) {
         Hint("最近核对  ${stamp(h.checked, "M月d日 HH:mm:ss")}\n开启计划与授权相互独立。拒绝权限仍可编辑设置。若系统提示受限设置，请先核实安装来源和授权风险。")
         h.fault?.let { Hint(it, color = colors.error) }
+        if (!h.window || !h.listenerConnected || !h.media) {
+            Hint(when {
+                !h.window && !h.media -> "无法退出目标应用，停播服务也未就绪。请分别检查下方两项设置。"
+                !h.window -> "无法退出目标应用。请检查下方的无障碍开关。"
+                else -> "请检查下方的通知使用权和媒体服务状态。"
+            }, color = colors.error)
+            OutlinedButton(onClick = refresh, enabled = !h.reconnecting, modifier = Modifier.fillMaxWidth()) {
+                Text(when {
+                    h.reconnecting -> "正在请求重连通知监听…"
+                    !h.listenerConnected && h.mediaGrant == Grant.ENABLED -> "重新检查并尝试连接停播服务"
+                    else -> "重新检查服务状态"
+                })
+            }
+        }
         Capability("限制期间的后台服务", when (h.monitor) {
             MonitorStatus.IDLE -> "未到限制时段，当前无需运行"
             MonitorStatus.STARTING -> "正在启动"
-            MonitorStatus.RUNNING -> "运行中 · 可以离开到点界面"
+            MonitorStatus.RUNNING -> if (h.window && h.media) "运行中" else "运行中 · 部分功能不可用"
             MonitorStatus.UNAVAILABLE -> "服务未运行，请重新检查"
         }, buildList {
-            add("在测试倒计时、测试和正式限制期间运行。划掉任务后仍会尝试执行。系统强行停止后需重新打开到点。")
+            add("仅在测试倒计时、测试和正式限制期间运行。可用首页「关闭界面」移除任务卡片。系统强行停止后需重新打开到点并检查授权。")
             if (h.afterStop) add("系统报告本次启动前应用处于停止状态。请核对下方两项连接和定时。")
             h.removedAt?.let { add("收到任务移除通知  ${stamp(it, "M月d日 HH:mm:ss")}") }
             h.lastExit?.let { add("上次进程退出  ${stamp(it.time, "M月d日 HH:mm:ss")}\n${it.reason}") }
-        }.joinToString("\n"), h.monitor != MonitorStatus.UNAVAILABLE)
-        Capability("前台退出 · 无障碍", state(h.window, h.windowGranted),
-            "允许后系统可提供窗口内容。到点仅核对窗口归属并在必要时返回桌面，不读取文本或输入。\n${h.focusResult}", h.window) {
+        }.joinToString("\n"), h.monitor == MonitorStatus.IDLE || (h.monitor == MonitorStatus.RUNNING && h.window && h.media))
+        Capability("前台退出 · 无障碍", when {
+            h.window -> "服务已连接"
+            h.windowGrant == Grant.ENABLED -> "已在系统中启用，服务未连接"
+            h.windowGrant == Grant.NOT_LISTED -> "系统启用列表中没有到点"
+            else -> "服务未连接，无法确认开关状态"
+        }, buildList {
+            if (!h.window) add("当前无法退出目标应用。请在系统无障碍设置中找到到点。若开关已开，请关闭后再开启，返回确认连接。")
+            add("允许后系统可提供窗口内容。到点仅核对窗口归属并在必要时返回桌面，不读取文本或输入。")
+            if (h.window) add(h.focusResult)
+        }.joinToString("\n"), h.window) {
             ctx.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        Capability("后台停播 · 通知使用权", state(h.media, h.mediaGranted),
-            "系统可能允许访问通知内容。到点只用此权限获取媒体会话，不读取通知正文。关闭后声音可能继续。", h.media) {
+        Capability("后台停播 · 通知使用权", when {
+            h.media && h.listenerConnected -> "服务已连接"
+            h.media -> "媒体会话可用，通知监听未连接"
+            h.mediaGrant == Grant.NOT_LISTED -> "未开启通知使用权"
+            h.listenerConnected -> "监听已连接，媒体会话暂不可用"
+            h.reconnecting -> "已授权，正在请求重连"
+            h.mediaGrant == Grant.ENABLED -> "已授权，服务未连接"
+            else -> "服务未连接，无法确认授权"
+        }, buildList {
+            if (!h.listenerConnected && h.mediaGrant == Grant.ENABLED) add("若重连后仍未连接，请在通知使用权中关闭再开启到点。")
+            add("系统可能允许访问通知内容。到点只用此权限获取媒体会话，不读取通知正文。关闭后声音可能继续。")
+        }.joinToString("\n"), h.media) {
             ctx.open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
         val accurate = h.schedule.exact && !h.schedule.failed

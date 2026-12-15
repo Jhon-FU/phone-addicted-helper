@@ -1,19 +1,17 @@
 package io.github.jhonfu.daodian.enforcement
 
 import android.app.ActivityManager
-import android.app.NotificationManager
-import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import io.github.jhonfu.daodian.data.Apps
 import io.github.jhonfu.daodian.data.planStore
 import io.github.jhonfu.daodian.domain.*
 import io.github.jhonfu.daodian.media.ListenerService
+import io.github.jhonfu.daodian.media.ListenerRecovery
 import io.github.jhonfu.daodian.media.Sessions
 import io.github.jhonfu.daodian.scheduling.Alarms
 import io.github.jhonfu.daodian.scheduling.Schedule
@@ -33,9 +31,11 @@ import kotlinx.coroutines.sync.withLock
 
 data class Health(
     val checked: Long = 0,
-    val windowGranted: Boolean = false,
+    val windowGrant: Grant = Grant.UNKNOWN,
     val window: Boolean = false,
-    val mediaGranted: Boolean = false,
+    val mediaGrant: Grant = Grant.UNKNOWN,
+    val listenerConnected: Boolean = false,
+    val reconnecting: Boolean = false,
     val media: Boolean = false,
     val reminders: Boolean = false,
     val restricted: Boolean? = null,
@@ -71,7 +71,14 @@ class Engine(private val context: Context) {
     private var listener: ListenerService? = null
     private var guard = FocusGuard()
     private var active: Restriction? = null
-    private val sessions = Sessions(context, ::allowed, ::playback)
+    private val access = ServiceAccess(context)
+    private val recovery = ListenerRecovery(
+        { listener == null && access.notifications() == Grant.ENABLED }, access::requestRebind,
+        { submit() },
+    )
+    private val sessions = Sessions(context, { id, pkg ->
+        allowed(id, pkg) && canQuerySessions(access.notifications(), listener != null)
+    }, ::playback)
     private var followUp: Job? = null
     private var windowTail: Job? = null
     private var trialChecks: Job? = null
@@ -107,9 +114,13 @@ class Engine(private val context: Context) {
     fun detach(value: WindowService) {
         if (service === value) { service = null; submit(force = true) }
     }
-    fun connected(value: ListenerService) { listener = value; submit(force = true) }
+    fun connected(value: ListenerService) {
+        listener = value
+        recovery.sync(false)
+        submit(force = true)
+    }
     fun disconnected(value: ListenerService) {
-        if (listener === value) { listener = null; sessions.bind(null); submit(force = true) }
+        if (listener === value) { listener = null; submit(force = true) }
     }
 
     fun windowChanged() {
@@ -137,10 +148,11 @@ class Engine(private val context: Context) {
     }
 
     fun submit(change: Change = Change.Refresh, force: Boolean = false, retryMonitor: Boolean = false,
+               retryListener: Boolean = false,
                done: (String?) -> Unit = {}) {
         scope.launch {
             val error = try {
-                mutex.withLock { transact(change, force, retryMonitor) }
+                mutex.withLock { transact(change, force, retryMonitor, retryListener) }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 val message = "无法核对计划或系统服务，请重新检查"
@@ -151,7 +163,7 @@ class Engine(private val context: Context) {
         }
     }
 
-    private suspend fun transact(change: Change, force: Boolean, retryMonitor: Boolean): String? {
+    private suspend fun transact(change: Change, force: Boolean, retryMonitor: Boolean, retryListener: Boolean): String? {
         val unsafe = when (change) {
             is Change.Trial -> !apps.safe(change.target)
             is Change.Save -> change.draft.enabled && change.draft.packages.any { !apps.safe(it) }
@@ -180,10 +192,14 @@ class Engine(private val context: Context) {
             deadline = boundary?.let { at ->
                 scope.launch { delay((at - System.currentTimeMillis()).coerceAtLeast(1)); submit(force = true) }
             }
-            reconcile(rule, force)
-            monitor.sync(Session.from(saved, time, service != null, listener != null), retryMonitor)
+            val grant = access.notifications()
+            recovery.sync(grant == Grant.ENABLED && listener == null, retryListener)
+            val permitted = canQuerySessions(grant, listener != null)
+            reconcile(rule, force, permitted)
+            val media = if (rule == null) permitted && listener != null else sessions.monitoring
+            monitor.sync(Session.from(saved, time, service != null, media), retryMonitor)
             val schedule = runCatching { alarms.sync(saved, time, force) }.getOrDefault(Schedule(false, failed = true))
-            refreshHealth(schedule, time)
+            refreshHealth(schedule, time, grant, media)
         }
         if (result.notify) when (change) {
             is Change.Remind -> {
@@ -202,30 +218,20 @@ class Engine(private val context: Context) {
         return result.error
     }
 
-    private fun refreshHealth(schedule: Schedule, time: Moment) {
-        val access = ComponentName(context, WindowService::class.java)
-        val media = ComponentName(context, ListenerService::class.java)
-        val hasAccess = runCatching {
-            context.getSystemService(AccessibilityManager::class.java)?.getEnabledAccessibilityServiceList(-1)
-                ?.any { ComponentName.unflattenFromString(it.id) == access } == true
-        }.getOrDefault(false)
-        val hasMedia = runCatching {
-            if (Build.VERSION.SDK_INT >= 27) context.getSystemService(NotificationManager::class.java)
-                ?.isNotificationListenerAccessGranted(media) == true
-            else Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-                ?.split(':')?.any { ComponentName.unflattenFromString(it) == media } == true
-        }.getOrDefault(false)
+    private fun refreshHealth(schedule: Schedule, time: Moment, grant: Grant, media: Boolean) {
+        val windowGrant = access.accessibility()
         val restricted = if (Build.VERSION.SDK_INT >= 28) context.getSystemService(ActivityManager::class.java)
             ?.isBackgroundRestricted else null
         val plan = internal.value?.plan
         val gap = plan != null && plan.enabled && CalendarRules.on(plan, time.day, time.zone) == null
-        status.update { it.copy(checked = time.wall, windowGranted = hasAccess, window = service != null,
-            mediaGranted = hasMedia, media = listener != null, schedule = schedule, restricted = restricted,
+        status.update { it.copy(checked = time.wall, windowGrant = windowGrant, window = service != null,
+            mediaGrant = grant, media = media, listenerConnected = listener != null, reconnecting = recovery.pending,
+            schedule = schedule, restricted = restricted,
             reminders = alarms.canNotify(), statusVisible = alarms.canNotify(RestrictionService.CHANNEL),
             fault = if (gap) "今日夏令时调整后时段无效，已跳过" else null) }
     }
 
-    private fun reconcile(rule: Restriction?, force: Boolean) {
+    private fun reconcile(rule: Restriction?, force: Boolean, mediaPermitted: Boolean) {
         val changed = active != rule
         if (changed) {
             followUp?.cancel()
@@ -237,16 +243,18 @@ class Engine(private val context: Context) {
             active = rule
             status.update { it.copy(playback = emptyMap(), focusResult = "尚未核对") }
         }
-        sessions.bind(if (listener != null) rule else null)
+        // The system checks our enabled component on both MediaSessionManager calls.
+        // Its permission can survive process death even before the listener is rebound.
+        sessions.bind(if (mediaPermitted) rule else null)
         if (rule == null) return
         if (changed && rule.testing) {
             val trial = requireNotNull(internal.value?.test)
             if (trial.observedAt == null || now().wall - trial.observedAt < 2_000) {
                 val end = Instant.ofEpochMilli(rule.end).atZone(now().zone).format(DateTimeFormatter.ofPattern("HH:mm:ss"))
                 val message = when {
-                    service == null && listener == null -> "白天测试已开始，退出和停播服务未连接"
+                    service == null && !sessions.monitoring -> "白天测试已开始，退出和停播服务未连接"
                     service == null -> "白天测试已开始，无障碍服务未连接"
-                    listener == null -> "白天测试已开始，停播服务未连接"
+                    !sessions.monitoring -> "白天测试已开始，停播服务未连接"
                     else -> "白天测试已开始，$end 结束"
                 }
                 runCatching { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
@@ -260,12 +268,12 @@ class Engine(private val context: Context) {
                 }
             }
         }
-        if (listener == null) rule.packages.forEach { playback(rule.id, it, Outcome.DENIED) }
+        if (!mediaPermitted) rule.packages.forEach { playback(rule.id, it, Outcome.DENIED) }
         if (rule.testing && service == null && status.value.focusResult != "无障碍服务未连接") {
             focus(rule, rule.packages.single(), "无障碍服务未连接")
         }
         if (changed || force) {
-            if (!changed) scanMedia(rule)
+            if (!changed && mediaPermitted) scanMedia(rule)
             checkFocus(rule)
             revisit(rule)
         }
@@ -276,7 +284,14 @@ class Engine(private val context: Context) {
         apps.safe(pkg) && live(id)
 
     private fun scanMedia(rule: Restriction) {
-        if (listener != null && live(rule.id)) sessions.refresh(rule)
+        if (!live(rule.id)) return
+        if (canQuerySessions(access.notifications(), listener != null)) {
+            sessions.refresh(rule)
+        } else if (sessions.monitoring) {
+            sessions.bind(null)
+            rule.packages.forEach { playback(rule.id, it, Outcome.DENIED) }
+        }
+        if (sessions.monitoring != status.value.media) submit()
     }
 
     private fun revisit(rule: Restriction) {

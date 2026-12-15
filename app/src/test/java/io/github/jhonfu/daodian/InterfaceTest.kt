@@ -2,6 +2,9 @@ package io.github.jhonfu.daodian
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.content.ComponentName
+import android.provider.Settings
+import io.github.jhonfu.daodian.enforcement.WindowService
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import java.io.File
@@ -69,5 +72,20 @@ class InterfaceTest {
         ui.onNodeWithContentDescription("返回").performClick()
         ui.onNodeWithText("限制应用").performClick()
         ui.onNodeWithText("搜索应用名称或包名").assertExists()
+    }
+
+    @Test fun enabledButUnboundChangesWhileCheckingAreVisible() {
+        home()
+        ui.onNodeWithText("运行检查").performScrollTo().performClick()
+        val resolver = ui.activity.contentResolver
+        val key = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        val component = ComponentName(ui.activity, WindowService::class.java)
+        // Robolectric's in-memory settings only. Never grant access on a physical device.
+        Settings.Secure.putString(resolver, key, component.flattenToShortString())
+        resolver.notifyChange(Settings.Secure.getUriFor(key), null)
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("已在系统中启用，服务未连接").fetchSemanticsNodes().isNotEmpty() }
+        Settings.Secure.putString(resolver, key, "")
+        resolver.notifyChange(Settings.Secure.getUriFor(key), null)
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("系统启用列表中没有到点").fetchSemanticsNodes().isNotEmpty() }
     }
 }

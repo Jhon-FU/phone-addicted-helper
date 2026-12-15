@@ -10,6 +10,8 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import io.github.jhonfu.daodian.domain.Outcome
 import io.github.jhonfu.daodian.domain.Restriction
+import io.github.jhonfu.daodian.enforcement.Grant
+import io.github.jhonfu.daodian.enforcement.canQuerySessions
 import io.github.jhonfu.daodian.media.Sessions
 import java.time.Duration
 import org.junit.Assert.*
@@ -122,6 +124,23 @@ class SessionsTest {
         sessions.refresh(rule)
         assertEquals(PlaybackState.ACTION_PAUSE, action(controller))
         sessions.bind(null)
+        assertTrue(shadowOf(controller).callbacks.isEmpty())
+    }
+
+    @Test fun enabledListenerCanUseSessionApiWhileDisconnectedButRevocationBlocksResume() {
+        val controller = player("one")
+        var grant = Grant.ENABLED
+        val sessions = Sessions(context, { _, _ ->
+            canQuerySessions(grant, connected = false)
+        }) { _, _, _ -> }
+        sessions.bind(rule)
+        assertTrue(sessions.monitoring)
+        assertEquals(PlaybackState.ACTION_PAUSE, action(controller))
+        grant = Grant.NOT_LISTED
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertNotEquals(PlaybackState.ACTION_STOP, action(controller))
+        sessions.bind(null)
+        assertFalse(sessions.monitoring)
         assertTrue(shadowOf(controller).callbacks.isEmpty())
     }
 }

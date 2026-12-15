@@ -15,10 +15,7 @@ import io.github.jhonfu.daodian.engine
 
 class ListenerService : NotificationListenerService() {
     override fun onListenerConnected() = engine.connected(this)
-    override fun onListenerDisconnected() {
-        engine.disconnected(this)
-        runCatching { requestRebind(ComponentName(this, ListenerService::class.java)) }
-    }
+    override fun onListenerDisconnected() = engine.disconnected(this)
     override fun onDestroy() {
         engine.disconnected(this)
         super.onDestroy()
@@ -36,6 +33,7 @@ class Sessions(
     private val handler = Handler(Looper.getMainLooper())
     private val entries = mutableMapOf<MediaSession.Token, Entry>()
     private var current: Restriction? = null
+    val monitoring get() = current != null
     private val listener = MediaSessionManager.OnActiveSessionsChangedListener { scan() }
 
     fun bind(rule: Restriction?) {

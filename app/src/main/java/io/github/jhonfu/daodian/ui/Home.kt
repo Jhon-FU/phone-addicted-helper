@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
 internal enum class Screen { HOME, TIME, LEAD, APPS, CHECK, TEST, PRIVACY, NEXT, CURRENT }
 
 @Composable
-fun DaodianApp(vm: HomeModel) = Theme {
+fun DaodianApp(vm: HomeModel, close: () -> Unit) = Theme {
     val state by vm.engine.state.collectAsStateWithLifecycle()
     val apps by vm.apps.collectAsStateWithLifecycle()
     val health by vm.engine.health.collectAsStateWithLifecycle()
@@ -44,12 +44,20 @@ fun DaodianApp(vm: HomeModel) = Theme {
     var page by rememberSaveable { mutableStateOf(Screen.HOME) }
     var parent by rememberSaveable { mutableStateOf(Screen.HOME) }
     var pending by remember { mutableStateOf<Plan?>(null) }
+    var checkBeforeClose by remember { mutableStateOf(false) }
     val s = state
     fun go(target: Screen) {
         parent = if (page == Screen.NEXT || page == Screen.CHECK) page else Screen.HOME
         page = target
     }
     fun back() { page = parent; parent = Screen.HOME }
+    fun prepareClose() {
+        vm.engine.submit(force = true, retryMonitor = true) { error ->
+            val h = vm.engine.health.value
+            if (error != null || !h.ready || h.monitor == MonitorStatus.STARTING) checkBeforeClose = true
+            else close()
+        }
+    }
     BackHandler(page != Screen.HOME) { back() }
     fun apply(change: Change, then: () -> Unit = {}) {
         vm.engine.submit(change) { error ->
@@ -78,7 +86,7 @@ fun DaodianApp(vm: HomeModel) = Theme {
                     val now = vm.engine.now()
                     key(page) {
                         when (page) {
-                            Screen.HOME -> Home(s, plan, items, health, now, ::go) {
+                            Screen.HOME -> Home(s, plan, items, health, now, ::go, ::prepareClose) {
                                 if (plan.enabled) apply(Change.Save(plan.copy(enabled = false)))
                                 else if (plan.packages.isEmpty()) go(Screen.APPS)
                                 else pending = plan.copy(enabled = true)
@@ -91,11 +99,16 @@ fun DaodianApp(vm: HomeModel) = Theme {
                             Screen.CURRENT -> ReadOnlyApps(s.active?.packages.orEmpty(), items, ::back)
                             Screen.TIME, Screen.LEAD -> EditTime(plan, s.active, now, page == Screen.LEAD, ::back, ::save)
                             Screen.APPS -> PickApps(plan, apps, s.active, now, ::back, ::save)
-                            Screen.CHECK -> Checks(s, plan, health, items, ::back, vm::refresh) { go(Screen.TEST) }
-                            Screen.TEST -> Trial(s, items, now, health, ::back) { apply(it) }
+                            Screen.CHECK -> Checks(s, plan, health, items, ::back, vm::reconnect) { go(Screen.TEST) }
+                            Screen.TEST -> Trial(s, items, now, health, ::back, ::prepareClose) { apply(it) }
                             Screen.PRIVACY -> Privacy(s, ::back) { apply(it) }
                         }
                     }
+                    if (checkBeforeClose) AlertDialog(onDismissRequest = { checkBeforeClose = false },
+                        title = { Text("限制可能无法完整执行") },
+                        text = { Text("有服务或定时尚未就绪。关闭界面会保留计划和测试，建议先查看运行检查。") },
+                        confirmButton = { TextButton(onClick = { checkBeforeClose = false; go(Screen.CHECK) }) { Text("运行检查") } },
+                        dismissButton = { TextButton(onClick = { checkBeforeClose = false; close() }) { Text("仍然关闭界面") } })
                     pending?.let { draft ->
                         val inProgress = CalendarRules.current(draft.copy(effectiveFrom = 0), now)
                         val next = CalendarRules.next(draft.copy(effectiveFrom = 0), now)
@@ -128,7 +141,7 @@ fun DaodianApp(vm: HomeModel) = Theme {
 
 @Composable
 private fun Home(s: State, plan: Plan, apps: List<AppItem>, health: Health, now: Moment,
-                 go: (Screen) -> Unit, toggle: () -> Unit) {
+                 go: (Screen) -> Unit, close: () -> Unit, toggle: () -> Unit) {
     val active = s.active
     val locked = active != null
     val next = CalendarRules.upcoming(s, now)
@@ -143,6 +156,7 @@ private fun Home(s: State, plan: Plan, apps: List<AppItem>, health: Health, now:
         .padding(top = 18.dp, bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("到点", fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (plan.enabled || locked || s.test != null) TextButton(onClick = close) { Text("关闭界面") }
             IconButton(onClick = { go(Screen.PRIVACY) }, modifier = Modifier.semantics { contentDescription = "关于与隐私" }) {
                 GlyphIcon(Glyph.INFO, tint = colors.onBackground)
             }
@@ -195,6 +209,7 @@ private fun Home(s: State, plan: Plan, apps: List<AppItem>, health: Health, now:
                 health.monitor == MonitorStatus.UNAVAILABLE -> "限制服务未运行，点按检查"
                 gaps.isNotEmpty() -> if (locked) gaps.joinToString("、") + "不可用" else "${gaps.size} 项能力待检查"
                 !health.ready -> "部分能力异常，请检查"
+                !health.listenerConnected -> "媒体会话可用 · 通知监听断开"
                 else -> "服务已连接 · 请按应用实测"
             }, Glyph.CHECK, { go(Screen.CHECK) })
         }
