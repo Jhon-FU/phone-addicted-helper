@@ -32,30 +32,30 @@ import io.github.jhonfu.daodian.enforcement.Health
 import io.github.jhonfu.daodian.scheduling.MonitorStatus
 import kotlinx.coroutines.launch
 
-internal enum class Screen { HOME, TIME, LEAD, APPS, CHECK, TEST, PRIVACY, NEXT, CURRENT }
+internal enum class Screen { HOME, TIME, LEAD, APPS, CHECK, TEST, PRIVACY, NEXT, CURRENT, PROTECTION }
 
 @Composable
-fun DaodianApp(vm: HomeModel, close: () -> Unit) = Theme {
+fun DaodianApp(vm: HomeModel, close: (Boolean) -> Unit) = Theme {
     val state by vm.engine.state.collectAsStateWithLifecycle()
     val apps by vm.apps.collectAsStateWithLifecycle()
     val health by vm.engine.health.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var page by rememberSaveable { mutableStateOf(Screen.HOME) }
-    var parent by rememberSaveable { mutableStateOf(Screen.HOME) }
+    var stack by rememberSaveable { mutableStateOf(listOf(Screen.HOME)) }
+    val page = stack.last()
     var pending by remember { mutableStateOf<Plan?>(null) }
     var checkBeforeClose by remember { mutableStateOf(false) }
     val s = state
     fun go(target: Screen) {
-        parent = if (page == Screen.NEXT || page == Screen.CHECK) page else Screen.HOME
-        page = target
+        val index = stack.indexOf(target)
+        stack = if (index < 0) stack + target else stack.take(index + 1)
     }
-    fun back() { page = parent; parent = Screen.HOME }
+    fun back() { if (stack.size > 1) stack = stack.dropLast(1) }
     fun prepareClose() {
         vm.engine.submit(force = true, retryMonitor = true) { error ->
             val h = vm.engine.health.value
             if (error != null || !h.ready || h.monitor == MonitorStatus.STARTING) checkBeforeClose = true
-            else close()
+            else close(vm.engine.state.value?.keepCard == true)
         }
     }
     BackHandler(page != Screen.HOME) { back() }
@@ -99,8 +99,12 @@ fun DaodianApp(vm: HomeModel, close: () -> Unit) = Theme {
                             Screen.CURRENT -> ReadOnlyApps(s.active?.packages.orEmpty(), items, ::back)
                             Screen.TIME, Screen.LEAD -> EditTime(plan, s.active, now, page == Screen.LEAD, ::back, ::save)
                             Screen.APPS -> PickApps(plan, apps, s.active, now, ::back, ::save)
-                            Screen.CHECK -> Checks(s, plan, health, items, ::back, vm::reconnect) { go(Screen.TEST) }
-                            Screen.TEST -> Trial(s, items, now, health, ::back, ::prepareClose) { apply(it) }
+                            Screen.CHECK -> Checks(s, plan, health, items, ::back, vm::reconnect,
+                                { go(Screen.PROTECTION) }) { go(Screen.TEST) }
+                            Screen.TEST -> Trial(s, items, now, health, ::back, ::prepareClose,
+                                { go(Screen.PROTECTION) }) { apply(it) }
+                            Screen.PROTECTION -> Protection(s, items, health, ::back, ::prepareClose,
+                                { go(Screen.CHECK) }, { apply(Change.KeepCard(it)) })
                             Screen.PRIVACY -> Privacy(s, ::back) { apply(it) }
                         }
                     }
@@ -108,7 +112,9 @@ fun DaodianApp(vm: HomeModel, close: () -> Unit) = Theme {
                         title = { Text("限制可能无法完整执行") },
                         text = { Text("有服务或定时尚未就绪。关闭界面会保留计划和测试，建议先查看运行检查。") },
                         confirmButton = { TextButton(onClick = { checkBeforeClose = false; go(Screen.CHECK) }) { Text("运行检查") } },
-                        dismissButton = { TextButton(onClick = { checkBeforeClose = false; close() }) { Text("仍然关闭界面") } })
+                        dismissButton = { TextButton(onClick = { checkBeforeClose = false; close(s.keepCard) }) {
+                            Text(if (s.keepCard) "仍然保留卡片退出" else "仍然关闭界面")
+                        } })
                     pending?.let { draft ->
                         val inProgress = CalendarRules.current(draft.copy(effectiveFrom = 0), now)
                         val next = CalendarRules.next(draft.copy(effectiveFrom = 0), now)
@@ -116,7 +122,7 @@ fun DaodianApp(vm: HomeModel, close: () -> Unit) = Theme {
                         fun commit(choice: Choice) {
                             pending = null
                             apply(Change.Save(draft, choice)) {
-                                if (enabling) go(Screen.CHECK) else back()
+                                if (enabling) stack = listOf(Screen.HOME, Screen.CHECK) else back()
                             }
                         }
                         AlertDialog(onDismissRequest = { pending = null }, title = { Text(if (enabling) "开启每日计划" else "确认修改") },
@@ -156,7 +162,9 @@ private fun Home(s: State, plan: Plan, apps: List<AppItem>, health: Health, now:
         .padding(top = 18.dp, bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("到点", fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            if (plan.enabled || locked || s.test != null) TextButton(onClick = close) { Text("关闭界面") }
+            if (plan.enabled || locked || s.test != null) TextButton(onClick = close) {
+                Text(if (s.keepCard) "保留卡片退出" else "关闭界面")
+            }
             IconButton(onClick = { go(Screen.PRIVACY) }, modifier = Modifier.semantics { contentDescription = "关于与隐私" }) {
                 GlyphIcon(Glyph.INFO, tint = colors.onBackground)
             }
@@ -217,6 +225,9 @@ private fun Home(s: State, plan: Plan, apps: List<AppItem>, health: Health, now:
         Panel {
             Setting("白天测试", s.test?.let { "${stamp(it.start, "HH:mm:ss")} — ${stamp(it.end, "HH:mm:ss")}" }
                 ?: "用 3 分钟检查退出和停播", Glyph.PLAY, { go(Screen.TEST) })
+            DividerLine()
+            Setting("一键清理与备用入口", if (s.keepCard) "保留任务卡片 · 桌面入口与系统限制" else "后台锁定、桌面入口与系统限制",
+                Glyph.MOON, { go(Screen.PROTECTION) })
         }
         if (plan.revision == 0L) {
             val absent = suggestions.filterKeys { pkg -> apps.none { it.pkg == pkg } }.values

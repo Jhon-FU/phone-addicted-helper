@@ -14,6 +14,7 @@
             <category android:name="android.intent.category.HOME" />
         </intent>
         <intent><action android:name="android.settings.SETTINGS" /></intent>
+        <intent><action android:name="android.settings.action.APP_USAGE_SETTINGS" /></intent>
         <intent><action android:name="android.intent.action.SET_ALARM" /></intent>
         <intent><action android:name="android.intent.action.DIAL" /></intent>
         <intent><action android:name="android.intent.action.MANAGE_PERMISSIONS" /></intent>
@@ -36,6 +37,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- A user-pinned shortcut is launched as its publisher. Never accept external redirects. -->
+        <activity android:name=".entry.EntryActivity" android:exported="false"
+            android:taskAffinity="" android:noHistory="true" android:excludeFromRecents="true" />
         <service android:name=".scheduling.RestrictionService" android:exported="false"
             android:stopWithTask="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

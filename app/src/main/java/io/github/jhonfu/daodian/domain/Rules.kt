@@ -10,6 +10,7 @@ sealed interface Change {
     data object CancelTrial : Change
     data object Clear : Change
     data class Logging(val enabled: Boolean) : Change
+    data class KeepCard(val enabled: Boolean) : Change
     data class Note(val id: String, val evidence: Evidence) : Change
     data class Greet(val id: String) : Change
     data class Remind(val id: String, val due: Long) : Change
@@ -92,6 +93,7 @@ object Rules {
             Change.CancelTrial -> s.copy(test = null)
             Change.Clear -> s.copy(records = emptyList(), tests = emptyMap())
             is Change.Logging -> s.copy(diagnostics = change.enabled)
+            is Change.KeepCard -> s.copy(keepCard = change.enabled)
             is Change.Note -> {
                 val r = s.restriction(t) ?: return Decision(s)
                 val item = change.evidence

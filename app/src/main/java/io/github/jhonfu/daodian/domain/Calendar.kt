@@ -61,6 +61,7 @@ data class State(
     val diagnostics: Boolean = false,
     val records: List<Evidence> = emptyList(),
     val tests: Map<String, Evidence> = emptyMap(),
+    val keepCard: Boolean = false,
 ) {
     fun testResults(pkg: String) = tests.values.filter { it.target == pkg }.sortedBy { it.kind }
     val testedPackages get() = tests.values.map { it.target }.toSet()

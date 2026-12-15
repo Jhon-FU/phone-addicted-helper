@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -47,8 +48,15 @@ class MainActivity : ComponentActivity() {
         setContent { DaodianApp(model, ::closeInterface) }
     }
 
-    private fun closeInterface() {
+    private fun closeInterface(keepCard: Boolean) {
         if (isFinishing || isDestroyed) return
+        if (keepCard) {
+            // Keep the user's task available for the launcher's background lock. Never move a foreign task.
+            if (!isTaskRoot || !runCatching { moveTaskToBack(false) }.getOrDefault(false)) {
+                Toast.makeText(this, "请按系统主页键，再在最近任务中锁定到点", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         // A non-root activity may belong to a task that was started by another app.
         if (isTaskRoot) finishAndRemoveTask() else finish()
     }

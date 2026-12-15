@@ -74,6 +74,26 @@ class InterfaceTest {
         ui.onNodeWithText("搜索应用名称或包名").assertExists()
     }
 
+    @Test fun cleanupChoicesAreSeparateFromSystemLockAndSurviveRecreation() {
+        home()
+        ui.onNodeWithText("一键清理与备用入口").performScrollTo().performClick()
+        val toggle = ui.onNodeWithContentDescription("退出时保留任务卡片")
+        toggle.assertIsOff().performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("保留卡片退出").fetchSemanticsNodes().isNotEmpty() }
+        ui.activityRule.scenario.recreate()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("保留卡片退出").fetchSemanticsNodes().isNotEmpty() }
+        toggle.assertIsOn()
+        capture("cleanup")
+        toggle.performClick()
+        ui.onNodeWithText("桌面入口").performClick()
+        ui.onNodeWithText("先回首页保存", substring = true).assertExists()
+        ui.onNodeWithText("系统限制").performClick()
+        ui.onNodeWithText("每天 01:00 — 08:20").assertExists()
+        ui.onNodeWithText("打开系统设置").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("返回").performClick()
+        home()
+    }
+
     @Test fun enabledButUnboundChangesWhileCheckingAreVisible() {
         home()
         ui.onNodeWithText("运行检查").performScrollTo().performClick()

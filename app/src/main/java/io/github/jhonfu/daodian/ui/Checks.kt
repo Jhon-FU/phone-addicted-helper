@@ -27,7 +27,7 @@ import io.github.jhonfu.daodian.enforcement.Health
 import io.github.jhonfu.daodian.enforcement.Grant
 import io.github.jhonfu.daodian.scheduling.MonitorStatus
 
-private fun Context.open(intent: Intent) {
+internal fun Context.open(intent: Intent) {
     runCatching { startActivity(intent) }.onFailure {
         Toast.makeText(this, "系统未提供此入口，请在设置中手动查找", Toast.LENGTH_LONG).show()
     }
@@ -47,7 +47,7 @@ private fun Capability(title: String, value: String, detail: String, ok: Boolean
 
 @Composable
 internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back: () -> Unit,
-                    refresh: () -> Unit, trial: () -> Unit) {
+                    refresh: () -> Unit, protection: () -> Unit, trial: () -> Unit) {
     val ctx = LocalContext.current
     var requested by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -78,7 +78,7 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
             MonitorStatus.RUNNING -> if (h.window && h.media) "运行中" else "运行中 · 部分功能不可用"
             MonitorStatus.UNAVAILABLE -> "服务未运行，请重新检查"
         }, buildList {
-            add("仅在测试倒计时、测试和正式限制期间运行。可用首页「关闭界面」移除任务卡片。系统强行停止后需重新打开到点并检查授权。")
+            add("仅在测试倒计时、测试和正式限制期间运行。系统强行停止后需重新打开到点并检查授权。")
             if (h.afterStop) add("系统报告本次启动前应用处于停止状态。请核对下方两项连接和定时。")
             h.removedAt?.let { add("收到任务移除通知  ${stamp(it, "M月d日 HH:mm:ss")}") }
             h.lastExit?.let { add("上次进程退出  ${stamp(it.time, "M月d日 HH:mm:ss")}\n${it.reason}") }
@@ -131,11 +131,12 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
             })
         Capability("系统后台限制", when (h.restricted) {
             true -> "系统已限制后台运行"
-            false -> "未检测到系统后台限制"
+            false -> "Android 未报告后台限制"
             null -> "需手动确认"
-        }, "厂商设置需手动确认。小米手机若清理后台后失效，可将到点的省电策略设为「无限制」，允许自启动，并在最近任务中锁定到点，减少一键清理的影响。", h.restricted == false) {
+        }, "此项无法检测厂商的一键清理名单。省电设为「无限制」后，仍需单独检查后台锁定。", h.restricted == false) {
             ctx.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
         }
+        Panel { Setting("一键清理与备用入口", "查看后台锁定、桌面入口和系统限制", Glyph.MOON, protection) }
         Text("应用测试记录", fontWeight = FontWeight.SemiBold)
         val targets = (s.active?.packages ?: plan.packages) + s.testedPackages
         if (targets.isEmpty()) Hint("尚未选择应用")
@@ -169,7 +170,7 @@ internal fun Privacy(s: State, back: () -> Unit, change: (Change) -> Unit) {
                 ctx.open(Intent(Intent.ACTION_VIEW, "https://github.com/Jhon-FU/phone-addicted-helper".toUri()))
             })
         }
-        Hint("到点离线运行，无账号和分析服务。计划、所选包名及测试结果仅保存在应用私有目录，不参与系统备份。卸载后清除。")
+        Hint("到点离线运行，无账号和分析服务。计划、所选包名及测试结果保存在应用私有目录，不参与应用备份。主动添加桌面入口时，系统和桌面会获得该应用的名称、图标和启动标识。可在桌面移除入口。")
         Hint("无障碍可接触窗口内容，仅核对归属并请求返回桌面。通知使用权可接触通知，仅用来控制目标媒体。精确定时负责到点触发。测试与正式限制期间使用前台服务，通知显示状态与时间。可在系统设置中撤权或卸载。")
         Panel {
             Setting("详细诊断", "只记录目标、时间、事件与结果，保留最多 7 天或 200 条。") {

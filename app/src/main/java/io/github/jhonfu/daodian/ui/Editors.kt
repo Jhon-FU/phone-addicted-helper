@@ -139,7 +139,7 @@ internal fun ReadOnlyApps(packages: Set<String>, apps: List<AppItem>, back: () -
 
 @Composable
 internal fun Trial(s: State, apps: List<AppItem>, now: Moment, health: Health, back: () -> Unit,
-                   close: () -> Unit, change: (Change) -> Unit) {
+                   close: () -> Unit, protection: () -> Unit, change: (Change) -> Unit) {
     var target by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     val trial = s.test
@@ -162,8 +162,12 @@ internal fun Trial(s: State, apps: List<AppItem>, now: Moment, health: Health, b
                 }
                 if (warnings.isNotEmpty()) Hint(warnings.joinToString("\n"), color = colors.error)
                 if (!health.statusVisible) Hint("状态通知已关闭。可在「运行检查」开启通知。")
-                OutlinedButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Text("关闭界面，继续测试") }
-                Hint("此按钮会移除到点的任务卡片。无需再清理后台。")
+                OutlinedButton(onClick = close, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (s.keepCard) "保留卡片，继续测试" else "关闭界面，继续测试")
+                }
+                Hint(if (s.keepCard) "退出后，在最近任务里锁定到点卡片。保留卡片不会自动上锁。"
+                    else "此按钮会移除任务卡片。一键清理仍可能关掉无障碍服务。")
+                TextButton(onClick = protection) { Text("一键清理与备用入口") }
                 Hint("留在所选应用里播放视频，等到开始时间。退出后再打开几次，每次都应返回桌面。可另测后台播放和媒体卡片续播。")
                 s.testResults(trial.target).forEach { Hint("${stamp(it.time, "HH:mm:ss")}  ${it.kind} · ${it.result}") }
                 Primary("结束测试") { change(Change.CancelTrial) }
