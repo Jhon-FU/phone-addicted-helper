@@ -191,7 +191,7 @@ private fun Home(s: State, plan: Plan, apps: List<AppItem>, health: Health, now:
                 if (!health.media) "后台停播" else null,
                 if (!health.schedule.exact || health.schedule.failed) "准时执行" else null)
             Setting("运行检查", when {
-                gaps.isNotEmpty() -> "${gaps.size} 项能力待检查"
+                gaps.isNotEmpty() -> if (locked) gaps.joinToString("、") + "不可用" else "${gaps.size} 项能力待检查"
                 !health.ready -> "部分能力异常，请检查"
                 else -> "服务已连接 · 请按应用实测"
             }, Glyph.CHECK, { go(Screen.CHECK) })

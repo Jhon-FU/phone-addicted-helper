@@ -40,7 +40,7 @@ data class Health(
     val fault: String? = null,
 ) {
     val ready get() = window && media && schedule.exact && !schedule.failed && restricted != true &&
-        fault == null && playback.values.none { it == Outcome.DENIED || it == Outcome.UNRESPONSIVE }
+        fault == null && playback.values.none { it == Outcome.DENIED || it == Outcome.UNRESPONSIVE || it == Outcome.UNKNOWN }
 }
 
 class Engine(private val context: Context) {

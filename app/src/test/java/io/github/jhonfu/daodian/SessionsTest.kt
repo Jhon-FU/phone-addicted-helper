@@ -65,6 +65,19 @@ class SessionsTest {
         assertEquals(PlaybackState.ACTION_PAUSE, action(one))
     }
 
+    @Test fun pausedSecondarySessionDoesNotHideUnresponsivePlayback() {
+        val outcomes = mutableListOf<Outcome>()
+        val sessions = Sessions(context, { _, _ -> true }) { _, name, value -> if (name == "one") outcomes += value }
+        player("one")
+        sessions.bind(rule)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertEquals(Outcome.UNRESPONSIVE, outcomes.last())
+        val second = player("one")
+        change(second, PlaybackState.STATE_PAUSED)
+        assertEquals(Outcome.UNRESPONSIVE, outcomes.last())
+        sessions.bind(null)
+    }
+
     @Test fun sameTokenResumesAndLateRetryDoesNothing() {
         val outcomes = mutableListOf<Outcome>()
         var allow = true

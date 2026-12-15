@@ -78,8 +78,24 @@ class Sessions(
                 entry.read()
             }.onFailure { report(rule.id, controller.packageName, Outcome.UNKNOWN) }
         }
-        rule.packages.filter { pkg -> sessions.values.none { it.packageName == pkg } }
-            .forEach { report(rule.id, it, Outcome.UNAVAILABLE) }
+        rule.packages.forEach { summarize(rule.id, it) }
+    }
+
+    // A paused secondary session must not conceal another session that ignored our command.
+    private fun summarize(id: String, pkg: String) {
+        val results = entries.values.filter { it.pkg == pkg }.mapNotNull { it.lastResult }
+        val worst = results.maxByOrNull {
+            when (it) {
+                Outcome.DENIED -> 6
+                Outcome.UNRESPONSIVE -> 5
+                Outcome.PENDING -> 4
+                Outcome.UNKNOWN -> 3
+                Outcome.WAITING -> 2
+                Outcome.UNAVAILABLE -> 1
+                Outcome.IDLE -> 0
+            }
+        }
+        report(id, pkg, worst ?: Outcome.UNAVAILABLE)
     }
 
     private inner class Entry(val controller: MediaController, val id: String) : MediaController.Callback() {
@@ -88,7 +104,8 @@ class Sessions(
         val token = controller.sessionToken
         private val sample = Runnable { read() }
         private var lastState: Int? = null
-        private var lastResult: Outcome? = null
+        var lastResult: Outcome? = null
+            private set
         fun recheck() {
             handler.removeCallbacks(sample)
             handler.postDelayed(sample, 300)
@@ -108,7 +125,7 @@ class Sessions(
             if (entries[token] !== this) return
             entries.remove(token)
             close()
-            report(id, pkg, Outcome.UNAVAILABLE)
+            summarize(id, pkg)
         }
         fun close() {
             handler.removeCallbacks(sample)
@@ -141,7 +158,10 @@ class Sessions(
                     actions and PlaybackState.ACTION_STOP != 0L), SystemClock.elapsedRealtime())
                 val command = step.command
                 if (command != null) {
-                    if (!local() || !allowed(id, pkg)) return
+                    if (!local() || !allowed(id, pkg)) {
+                        publish(Outcome.UNAVAILABLE)
+                        return
+                    }
                     when (command) {
                         Transport.PAUSE -> controller.transportControls.pause()
                         Transport.STOP -> controller.transportControls.stop()
@@ -154,8 +174,9 @@ class Sessions(
         }
 
         private fun publish(value: Outcome) {
-            if (lastResult != value) report(id, pkg, value)
+            if (lastResult == value) return
             lastResult = value
+            summarize(id, pkg)
         }
     }
 }

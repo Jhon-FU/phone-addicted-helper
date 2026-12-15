@@ -47,7 +47,11 @@ private fun Capability(title: String, value: String, detail: String, ok: Boolean
 internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back: () -> Unit,
                     refresh: () -> Unit, trial: () -> Unit) {
     val ctx = LocalContext.current
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+    var requested by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        requested = true
+        refresh()
+    }
     val uri = Uri.fromParts("package", ctx.packageName, null)
     fun state(ready: Boolean, granted: Boolean) = when {
         ready -> "服务已连接"
@@ -55,7 +59,7 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
         else -> "尚未授权"
     }
     Page("运行检查", back) {
-        Hint("最近核对  ${stamp(h.checked, "M月d日 HH:mm:ss")}\n开启计划与授权相互独立。拒绝权限仍可编辑设置。")
+        Hint("最近核对  ${stamp(h.checked, "M月d日 HH:mm:ss")}\n开启计划与授权相互独立。拒绝权限仍可编辑设置。若系统提示受限设置，请先核实安装来源和授权风险。")
         h.fault?.let { Hint(it, color = colors.error) }
         Capability("前台退出 · 无障碍", state(h.window, h.windowGranted),
             "允许后系统可提供窗口内容。到点仅核对窗口归属并在必要时返回桌面，不读取文本或输入。\n${h.focusResult}", h.window) {
@@ -80,7 +84,7 @@ internal fun Checks(s: State, plan: Plan, h: Health, items: List<AppItem>, back:
             else -> "未允许发送或通知渠道已关闭"
         }, "只影响提前提醒。与后台停播所需的通知使用权分开授权。", remindersOff || h.reminders,
             if (remindersOff) null else ({
-                if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                if (!requested && Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                     PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 else ctx.open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
             }))

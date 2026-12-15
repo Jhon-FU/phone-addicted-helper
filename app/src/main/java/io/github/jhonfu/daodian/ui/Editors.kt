@@ -171,7 +171,8 @@ internal fun Trial(s: State, apps: List<AppItem>, now: Moment, back: () -> Unit,
                     }
                 }
             }
-            Primary("安排测试", target.isNotBlank()) { change(Change.Trial(target)) }
+            val selected = apps.firstOrNull { it.pkg == target && !it.protected }
+            Primary(selected?.let { "测试 · ${it.name}" } ?: "安排测试", selected != null) { change(Change.Trial(target)) }
         }
     }
 }
