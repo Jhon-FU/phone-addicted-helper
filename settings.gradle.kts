@@ -26,3 +26,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Daodian"
 include(":app")
+include(":player")
