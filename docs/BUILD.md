@@ -27,7 +27,8 @@ Linux 与 macOS 使用 `./gradlew`。通过 `gradle/libs.versions.toml` 管理�
 
 - `:app:testDebugUnitTest` 运行纯 Kotlin 与 Robolectric 测试。渲染图写入 `app/build/reports/screens/`，测试报告在 `app/build/reports/tests/`。
 - `lintDebug :app:lintRelease` 检查两个模块与产品 Release。`assembleDebug` 构建应用和测试播放器。一般仅需 `app/build/outputs/apk/debug/app-debug.apk`。
-- 有可用测试设备时，执行 `:app:connectedDebugAndroidTest`。仪器测试只读界面，不代为授权。安装测试播放器可用 `:player:installDebug`。请只在专用测试机运行，避免在主力机同时给 Debug 和 Release 两份应用授权。
+- 有可用测试设备时，执行 `:app:connectedDebugAndroidTest`。默认只跑只读界面检查。安装测试播放器可用 `:player:installDebug`。请只在专用测试机运行，避免在主力机同时给 Debug 和 Release 两份应用授权。
+- `ListenerRecoveryTest` 仅用于一次性模拟器，默认跳过。先在模拟器中为 Debug 包开启通知使用权，再运行 `:app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.exerciseListener=true`。测试对本应用已连接的 Debug 监听实例请求一次解绑，要求实际观察到授权保留、连接断开和重新连接。测试不修改系统开关。完成后撤销测试权限或丢弃模拟器。
 - `:app:assembleRelease` 启用 R8 优化和资源压缩。未配置签名时输出 `app-release-unsigned.apk`，仅供 CI 检查，不能安装。配置齐全后输出 `app-release.apk`。两者都在 `app/build/outputs/apk/release/`。
 
 ## 签名与核验
